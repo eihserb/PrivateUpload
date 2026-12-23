@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/base64"
@@ -28,6 +29,7 @@ type Config struct {
 	CreatesPerHour int64
 	BytesPerHour   int64
 	ReadsPerHour   int64
+	MissesPerHour  int64
 }
 
 type Server struct {
@@ -94,6 +96,8 @@ func fail(w http.ResponseWriter, op string, err error) {
 	switch {
 	case errors.Is(err, errGone):
 		problem(w, http.StatusNotFound, "gone")
+	case errors.Is(err, errPassword):
+		problem(w, http.StatusUnauthorized, "password_required")
 	case errors.Is(err, errFull):
 		problem(w, http.StatusInsufficientStorage, "full")
 	case errors.Is(err, errIncomplete):
@@ -130,6 +134,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		Size         int64  `json:"size"`
 		Meta         []byte `json:"meta"`
 		AccessHash   string `json:"access_hash"`
+		LinkHash     string `json:"link_hash"`
 		DeleteHash   string `json:"delete_hash"`
 		MaxDownloads int    `json:"max_downloads"`
 		TTL          int    `json:"ttl_seconds"`
@@ -142,7 +147,13 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	}
 	access, ok1 := decodeHash(in.AccessHash)
 	del, ok2 := decodeHash(in.DeleteHash)
-	if !ok1 || !ok2 || in.Size < 0 || len(in.Meta) != metaSize ||
+	var link []byte
+	ok3 := true
+	if in.LinkHash != "" {
+		link, ok3 = decodeHash(in.LinkHash)
+		ok3 = ok3 && !bytes.Equal(link, access)
+	}
+	if !ok1 || !ok2 || !ok3 || in.Size < 0 || len(in.Meta) != metaSize ||
 		in.MaxDownloads < 1 || in.MaxDownloads > s.cfg.MaxDownloads || in.TTL < 60 || in.TTL > 604800 {
 		problem(w, http.StatusBadRequest, "bad_request")
 		return
@@ -156,7 +167,8 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusTooManyRequests, "slow_down")
 		return
 	}
-	id, token, err := s.store.Create(r.Context(), NewUpload{in.Size, in.Meta, access, del, in.MaxDownloads, in.TTL})
+	id, token, err := s.store.Create(r.Context(), NewUpload{
+		Size: in.Size, Meta: in.Meta, AccessHash: access, LinkHash: link, DeleteHash: del, MaxDownloads: in.MaxDownloads, TTL: in.TTL})
 	if err != nil {
 		fail(w, "create", err)
 		return
@@ -187,22 +199,38 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]time.Time{"expires_at": expires})
 }
 
-func (s *Server) info(w http.ResponseWriter, r *http.Request) {
+// tokens wraps handlers that check a file token, and slows down password guessing.
+func (s *Server) tokens(h func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := "miss " + s.client(r)
+		if !s.limit.allow(key, 0, s.cfg.MissesPerHour-1) {
+			problem(w, http.StatusTooManyRequests, "slow_down")
+			return
+		}
+		if errors.Is(h(w, r), errGone) {
+			s.limit.allow(key, 1, s.cfg.MissesPerHour)
+		}
+	}
+}
+
+func (s *Server) info(w http.ResponseWriter, r *http.Request) error {
 	f, err := s.store.Info(r.Context(), r.PathValue("id"), bearer(r))
 	if err != nil {
 		fail(w, "info", err)
-		return
+		return err
 	}
 	reply(w, http.StatusOK, f)
+	return nil
 }
 
-func (s *Server) startDownload(w http.ResponseWriter, r *http.Request) {
+func (s *Server) startDownload(w http.ResponseWriter, r *http.Request) error {
 	token, err := s.store.StartDownload(r.Context(), r.PathValue("id"), bearer(r))
 	if err != nil {
 		fail(w, "start download", err)
-		return
+		return err
 	}
 	reply(w, http.StatusCreated, map[string]string{"session": token})
+	return nil
 }
 
 func (s *Server) getChunk(w http.ResponseWriter, r *http.Request) {
@@ -282,9 +310,9 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/v1/uploads", s.create)
 	api("PUT /api/v1/uploads/{id}/chunks/{n}", s.putChunk)
 	api("POST /api/v1/uploads/{id}/complete", s.complete)
-	api("GET /api/v1/files/{id}", s.info)
+	api("GET /api/v1/files/{id}", s.tokens(s.info))
 	api("DELETE /api/v1/files/{id}", s.remove)
-	api("POST /api/v1/files/{id}/downloads", s.startDownload)
+	api("POST /api/v1/files/{id}/downloads", s.tokens(s.startDownload))
 	api("GET /api/v1/files/{id}/chunks/{n}", s.getChunk)
 	api("POST /api/v1/files/{id}/finish", s.finish)
 

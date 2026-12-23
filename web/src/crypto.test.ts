@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { createDecipheriv, hkdfSync } from "node:crypto";
+import { argon2Sync, createDecipheriv, hkdfSync } from "node:crypto";
 import { test } from "node:test";
 import {
   CHUNK_SIZE, chunkCount, decryptChunk, decryptMeta, deriveKeys, encryptChunk, encryptMeta,
-  parseSecret, randomBytes, safeName, toBase64url,
+  makePassword, parseSecret, randomBytes, safeName, toBase64url,
 } from "./crypto.ts";
 
 const secret = randomBytes(32);
@@ -51,6 +51,44 @@ test("matches an independent implementation of the written protocol", async () =
   d.setAAD(Buffer.from("qwa-up/v1/chunk/0/1/5"));
   d.setAuthTag(sealed.subarray(-16));
   assert.equal(Buffer.concat([d.update(sealed.subarray(12, -16)), d.final()]).toString(), "hello");
+});
+
+test("password keys match an independent implementation of the written protocol", async () => {
+  const password = "pässword";
+  const mine = await deriveKeys(secret, password);
+  const salt = Buffer.from(hkdfSync("sha256", secret, "", "qwa-up/v1/password-salt", 16));
+  const stretched = argon2Sync("argon2id", { message: password, nonce: salt, parallelism: 1, tagLength: 32, memory: 65536, passes: 3 });
+  const both = Buffer.concat([secret, stretched]);
+  const derive = (use: string) => Buffer.from(hkdfSync("sha256", both, "", `qwa-up/v1/password/${use}`, 32));
+  assert.equal(mine.access, derive("access").toString("base64url"));
+  const sealed = Buffer.from(await encryptChunk(mine, 0, 5, plain));
+  const d = createDecipheriv("aes-256-gcm", derive("content"), sealed.subarray(0, 12));
+  d.setAAD(Buffer.from("qwa-up/v1/chunk/0/1/5"));
+  d.setAuthTag(sealed.subarray(-16));
+  assert.equal(Buffer.concat([d.update(sealed.subarray(12, -16)), d.final()]).toString(), "hello");
+});
+
+test("the link alone, a wrong password or the wrong link cannot decrypt", async () => {
+  const mine = await deriveKeys(secret, "right");
+  const meta = await encryptMeta(mine, { name: "a", size: 5 });
+  const chunk = await encryptChunk(mine, 0, 5, plain);
+  const attempts = await Promise.all([deriveKeys(secret), deriveKeys(secret, "Right"), deriveKeys(randomBytes(32), "right")]);
+  for (const k of attempts) {
+    assert.notEqual(k.access, mine.access);
+    await assert.rejects(decryptMeta(k, meta));
+    await assert.rejects(decryptChunk(k, 0, 5, chunk));
+  }
+  assert.deepEqual(await decryptMeta(await deriveKeys(secret, "right"), meta), { name: "a", size: 5 });
+});
+
+test("the same password typed on different keyboards works", async () => {
+  assert.equal((await deriveKeys(secret, "caf\u00e9")).access, (await deriveKeys(secret, "cafe\u0301")).access);
+});
+
+test("generated passwords", () => {
+  const made = new Set(Array.from({ length: 500 }, makePassword));
+  assert.equal(made.size, 500);
+  for (const p of made) assert.match(p, /^([a-hj-km-np-z02-9]{5}-){3}[a-hj-km-np-z02-9]{5}$/);
 });
 
 test("chunk counts at the edges", () => {

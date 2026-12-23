@@ -4,6 +4,7 @@ Share a file through a link. It is encrypted in the browser before upload and de
 
 - AES-256-GCM encryption in the browser; the key stays in the part of the link that browsers don't send
 - Deleted after one download by default, and after seven days at most
+- Optional password, stretched with Argon2id and never sent to the server
 - Files up to 1 GiB, no account, no cookies, no analytics, no request logs
 - Interrupted downloads can continue without using another download
 - One Go program and PostgreSQL
@@ -26,7 +27,7 @@ Copyright (C) 2026 eihserb. Licensed under the [GNU AGPL, version 3](LICENSE).
 
 If you run a modified version for other people, the licence requires you to offer them your source. Point the footer's source link at your version.
 
-The bundled JetBrains Mono and IBM Plex Sans fonts have their own licence, the SIL Open Font License 1.1, in `web/theme/fonts`. The server uses [pgx](https://github.com/jackc/pgx), under the MIT licence.
+The bundled JetBrains Mono and IBM Plex Sans fonts have their own licence, the SIL Open Font License 1.1, in `web/theme/fonts`. The server uses [pgx](https://github.com/jackc/pgx) and the pages use [@noble/hashes](https://github.com/paulmillr/noble-hashes), both under the MIT licence.
 
 Report security problems as described in [SECURITY.md](SECURITY.md).
 
@@ -42,6 +43,7 @@ Report security problems as described in [SECURITY.md](SECURITY.md).
 | `UPLOADS_PER_HOUR` | 30 | Per address |
 | `UPLOAD_BYTES_PER_HOUR` | 5 GiB | Per address |
 | `REQUESTS_PER_HOUR` | 10000 | Per address |
+| `WRONG_TOKENS_PER_HOUR` | 60 | Per address. Slows password guessing |
 | `UPLOADS_ENABLED` | `true` | `false` stops new uploads |
 | `BEHIND_PROXY` | `false` | `true` trusts `X-Forwarded-For`. Only use it behind a proxy that replaces that header |
 | `LISTEN` | `:8080` | Listening address |

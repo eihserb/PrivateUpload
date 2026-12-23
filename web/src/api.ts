@@ -42,7 +42,7 @@ const messages: Record<string, string> = {
   gone: "Gone. Just as intended.",
   full: "Storage is full right now. Try again later.",
   too_large: "That file is over the size limit.",
-  slow_down: "Too many requests from your network. Try again within the hour.",
+  slow_down: "Too many requests or wrong passwords from your network. Try again within the hour.",
   uploads_paused: "Uploads are paused right now. Try again later.",
 };
 export const explain = (e: unknown): string =>

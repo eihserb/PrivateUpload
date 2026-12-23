@@ -33,6 +33,7 @@ var (
 	errFull       = errors.New("storage full")
 	errIncomplete = errors.New("chunks missing")
 	errBadChunk   = errors.New("bad chunk")
+	errPassword   = errors.New("password required")
 	idPattern     = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
 )
 
@@ -100,6 +101,7 @@ type NewUpload struct {
 	Size         int64
 	Meta         []byte
 	AccessHash   []byte
+	LinkHash     []byte // nil unless password-protected
 	DeleteHash   []byte
 	MaxDownloads int
 	TTL          int
@@ -121,9 +123,9 @@ func (s *Store) Create(ctx context.Context, u NewUpload) (id, token string, err 
 			return errFull
 		}
 		_, err := tx.Exec(ctx, `
-			INSERT INTO uploads (id, size, chunks, meta, access_hash, delete_hash, upload_hash, downloads_left, ttl_seconds, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + $10)`,
-			id, u.Size, chunks, u.Meta, u.AccessHash, u.DeleteHash, hashToken(token), u.MaxDownloads, u.TTL, uploadDeadline)
+			INSERT INTO uploads (id, size, chunks, meta, access_hash, delete_hash, upload_hash, downloads_left, ttl_seconds, expires_at, link_hash)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now() + $10, $11)`,
+			id, u.Size, chunks, u.Meta, u.AccessHash, u.DeleteHash, hashToken(token), u.MaxDownloads, u.TTL, uploadDeadline, u.LinkHash)
 		return err
 	})
 	if err != nil {
@@ -208,14 +210,23 @@ type FileInfo struct {
 	ExpiresAt     time.Time `json:"expires_at"`
 }
 
-func (s *Store) Info(ctx context.Context, id, access string) (f FileInfo, err error) {
-	err = s.db.QueryRow(ctx, `SELECT size, meta, downloads_left, expires_at FROM uploads
-		WHERE id = $1 AND access_hash = $2 AND state = 'ready' AND downloads_left > 0 AND expires_at > now()`,
-		id, hashToken(access)).Scan(&f.Size, &f.Meta, &f.DownloadsLeft, &f.ExpiresAt)
+// Info returns a file's details. It returns errPassword, and nothing else, to a caller who has
+// the link to a protected file but not the token that also needs the password.
+func (s *Store) Info(ctx context.Context, id, token string) (f FileInfo, err error) {
+	var full bool
+	err = s.db.QueryRow(ctx, `SELECT size, meta, downloads_left, expires_at, access_hash = $2 FROM uploads
+		WHERE id = $1 AND (access_hash = $2 OR link_hash = $2)
+		AND state = 'ready' AND downloads_left > 0 AND expires_at > now()`,
+		id, hashToken(token)).Scan(&f.Size, &f.Meta, &f.DownloadsLeft, &f.ExpiresAt, &full)
 	if errors.Is(err, pgx.ErrNoRows) {
-		err = errGone
+		return FileInfo{}, errGone
+	} else if err != nil {
+		return FileInfo{}, err
 	}
-	return f, err
+	if !full {
+		return FileInfo{}, errPassword
+	}
+	return f, nil
 }
 
 // StartDownload uses up one download. The single UPDATE is what makes this safe under concurrency.

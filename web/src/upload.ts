@@ -1,5 +1,7 @@
 import { call, explain, retrying } from "./api.ts";
-import { CHUNK_SIZE, chunkCount, deriveKeys, encryptChunk, encryptMeta, hashToken, randomBytes, safeName, toBase64url } from "./crypto.ts";
+import {
+  CHUNK_SIZE, chunkCount, deriveKeys, encryptChunk, encryptMeta, hashToken, makePassword, randomBytes, safeName, toBase64url,
+} from "./crypto.ts";
 import { el, formatDate, formatSize, progress, show, warnBeforeLeaving } from "./ui.ts";
 
 const MAX_BYTES = 1024 ** 3;
@@ -7,6 +9,7 @@ const input = el<HTMLInputElement>("file");
 const drop = el("drop");
 const start = el<HTMLButtonElement>("start");
 const message = el("message");
+const password = el<HTMLInputElement>("password");
 let file: File | null = null;
 let running: AbortController | null = null;
 
@@ -21,10 +24,11 @@ function choose(files: FileList | null | undefined): void {
   start.disabled = !file;
 }
 
-async function upload(f: File, signal: AbortSignal) {
+async function upload(f: File, pass: string, signal: AbortSignal) {
   const secret = randomBytes(32);
   const deleteToken = toBase64url(randomBytes(32));
-  const keys = await deriveKeys(secret);
+  const keys = await deriveKeys(secret, pass);
+  signal.throwIfAborted();
   const meta = await encryptMeta(keys, { name: f.name, size: f.size });
   const created = await (await call("POST", "/uploads", {
     signal,
@@ -32,6 +36,7 @@ async function upload(f: File, signal: AbortSignal) {
       size: f.size,
       meta: meta.toBase64(),
       access_hash: await hashToken(keys.access),
+      ...(pass && { link_hash: await hashToken((await deriveKeys(secret)).access) }),
       delete_hash: await hashToken(deleteToken),
       max_downloads: Number(el<HTMLSelectElement>("downloads").value),
       ttl_seconds: Number(el<HTMLSelectElement>("lifetime").value),
@@ -69,6 +74,24 @@ drop.addEventListener("drop", (e) => {
   choose(e.dataTransfer?.files);
 });
 
+function describePassword(): void {
+  const n = password.value.length;
+  el("strength").textContent = n === 0 ? "" : n < 8 ? "Very easy to guess. Use at least 12 characters."
+    : n < 12 ? "Could be guessed. Longer is safer." : "Good length. Avoid names, dates and common phrases.";
+}
+password.addEventListener("input", describePassword);
+el("reveal").addEventListener("click", () => {
+  const hidden = password.type === "password";
+  password.type = hidden ? "text" : "password";
+  el("reveal").textContent = hidden ? "Hide" : "Show";
+});
+el("generate").addEventListener("click", () => {
+  password.value = makePassword();
+  password.type = "text";
+  el("reveal").textContent = "Hide";
+  el("strength").textContent = "Strong. Copy it from here or from the next page.";
+});
+
 start.addEventListener("click", async () => {
   if (!file || running) return;
   running = new AbortController();
@@ -77,7 +100,9 @@ start.addEventListener("click", async () => {
   show("working");
   warnBeforeLeaving(true);
   try {
-    const links = await upload(file, running.signal);
+    const links = await upload(file, password.value, running.signal);
+    el("password-field").hidden = !password.value;
+    el<HTMLInputElement>("used-password").value = password.value;
     el<HTMLInputElement>("share").value = links.share;
     el<HTMLInputElement>("remove").value = links.remove;
     const downloads = Number(el<HTMLSelectElement>("downloads").value);

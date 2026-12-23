@@ -33,6 +33,9 @@
 <div><label for="lifetime">Or after</label>
 <select id="lifetime" autocomplete="off"><option value="300">5 minutes</option><option value="3600">1 hour</option><option value="43200">12 hours</option><option value="86400">1 day</option><option value="259200">3 days</option><option value="604800" selected>7 days</option></select></div>
 </div>
+<div class="field"><label for="password">Password (optional)</label>
+<div class="row"><input id="password" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="strength"><button id="reveal" type="button">Show</button><button id="generate" type="button">Generate</button></div>
+<p id="strength" class="muted" role="status"></p></div>
 <button id="start" class="primary" disabled>Encrypt &amp; Upload</button>
 <p id="message" class="message" role="alert"></p>
 </div>
@@ -51,8 +54,10 @@
 <div class="row"><input id="share" readonly><button class="primary" data-copy="share" aria-label="Copy share link">Copy</button></div></div>
 <div class="field"><label for="remove">Delete link, for you only</label>
 <div class="row"><input id="remove" readonly><button data-copy="remove" aria-label="Copy delete link">Copy</button></div></div>
+<div id="password-field" class="field" hidden><label for="used-password">Password. Send it separately from the link.</label>
+<div class="row"><input id="used-password" readonly autocomplete="off"><button data-copy="used-password" aria-label="Copy password">Copy</button></div></div>
 <p id="copied" role="status"></p>
-<p>Save these links now. The share link contains the key, so we can't recover it if it's lost.</p>
+<p>Save these links now. The share link contains the key, so we can't recover it if it's lost. The same goes for the password.</p>
 <button id="again">Upload another file</button>
 </div>
 </section>

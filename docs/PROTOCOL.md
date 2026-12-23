@@ -19,6 +19,21 @@ HKDF-SHA-256 with an empty salt turns `SECRET` into three independent values:
 
 The server stores only the SHA-256 of the access token. Downloads must present the token, so someone who knows only the ID cannot read the metadata or burn the file. The token does not reveal `SECRET`.
 
+## Passwords
+With a password, all three values also depend on it:
+
+1. `salt` = HKDF-SHA-256 of `SECRET`, info `qwa-up/v1/password-salt`, 16 bytes. `SECRET` is random for each file, so the salt is unique too.
+2. `stretched` = Argon2id of the password (UTF-8, Unicode NFC) with that salt: 64 MiB, 3 passes, 1 lane, 32 bytes.
+3. The keys and access token come from HKDF of `SECRET || stretched`, using the info prefix `qwa-up/v1/password/` in place of `qwa-up/v1/`.
+
+The browser also sends the hash of the ordinary link-only access token. With that token the server says only that a password is needed.
+
+Because the real access token needs the password, someone with just the link cannot fetch anything to test guesses against. They have to guess through the server, which allows 60 wrong tokens an hour from each address. Someone who has both the link and a copy of the server's data can guess offline, so strong passwords still matter.
+
+There is no wrapped key to store. A wrong password simply produces the wrong token and keys.
+
+Argon2id comes from [@noble/hashes](https://github.com/paulmillr/noble-hashes). Its published audit covered version 1.0.0 in January 2022, not the version used here. Tests compare our results with Node's built-in Argon2.
+
 ## Chunks
 The file is split into 8 MiB chunks; an empty file has one empty chunk. Each is sent as `nonce (12) || ciphertext || tag (16)`, with a fresh random nonce.
 

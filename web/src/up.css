@@ -23,3 +23,6 @@ dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 24px; margi
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 .note { margin-top: 24px; }
+.row { flex-wrap: wrap; }
+.row input { flex-basis: 200px; }
+.field p { margin: 8px 0 0; }

@@ -18,6 +18,16 @@
 <main id="main" class="wrap">
 <noscript><p>Turn on JavaScript to use this page. Files are encrypted and decrypted in your browser.</p></noscript>
 <section id="loading" data-view><h1 tabindex="-1">Loading</h1></section>
+<section id="locked" data-view hidden>
+<h1 tabindex="-1">This file has a password</h1>
+<p>Ask the sender for it if they haven't sent it to you.</p>
+<form id="unlock" class="box">
+<div class="field"><label for="password">Password</label>
+<input id="password" type="password" autocomplete="off" required></div>
+<button id="unlock-button" class="primary">Unlock</button>
+<p id="unlock-message" class="message" role="alert"></p>
+</form>
+</section>
 <section id="ready" data-view hidden>
 <h1 tabindex="-1">A file for you</h1>
 <div class="box">

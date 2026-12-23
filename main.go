@@ -84,6 +84,7 @@ func serve(ctx context.Context, store *Store) error {
 		{&cfg.CreatesPerHour, "UPLOADS_PER_HOUR", 30},
 		{&cfg.BytesPerHour, "UPLOAD_BYTES_PER_HOUR", 5 << 30},
 		{&cfg.ReadsPerHour, "REQUESTS_PER_HOUR", 10000},
+		{&cfg.MissesPerHour, "WRONG_TOKENS_PER_HOUR", 60},
 	} {
 		n, err := envInt(v.name, v.fallback)
 		if err != nil {

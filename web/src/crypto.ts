@@ -1,8 +1,11 @@
 // Upload protocol v1. See docs/PROTOCOL.md before changing anything here.
+import { argon2idAsync } from "@noble/hashes/argon2.js";
 
 export const CHUNK_SIZE = 8 * 1024 * 1024;
 const NONCE = 12;
 const META_PLAIN = 4096;
+// Memory in KiB. Changing any of these breaks existing links.
+const ARGON2 = { t: 3, m: 65536, p: 1, dkLen: 32 };
 
 export type Bytes = Uint8Array<ArrayBuffer>;
 export type Keys = { content: CryptoKey; meta: CryptoKey; access: string };
@@ -29,16 +32,43 @@ export async function hashToken(token: string): Promise<string> {
   return toBase64url(new Uint8Array(await crypto.subtle.digest("SHA-256", text.encode(token))));
 }
 
-export async function deriveKeys(secret: Bytes): Promise<Keys> {
-  const base = await crypto.subtle.importKey("raw", secret, "HKDF", false, ["deriveKey", "deriveBits"]);
+/**
+ * With a password, every key also depends on it, including the access token. Someone who has only
+ * the link must therefore guess through the server, where attempts are limited.
+ */
+export async function deriveKeys(secret: Bytes, password = ""): Promise<Keys> {
+  if (!password) return expand(secret, "qwa-up/v1");
+  const salt = await hkdf(secret, "qwa-up/v1/password-salt", 16);
+  const stretched = await argon2idAsync(text.encode(password.normalize("NFC")), salt, ARGON2);
+  const both = new Uint8Array(64);
+  both.set(secret);
+  both.set(stretched, 32);
+  return expand(both, "qwa-up/v1/password");
+}
+
+async function hkdf(input: Bytes, info: string, length: number): Promise<Bytes> {
+  const base = await crypto.subtle.importKey("raw", input, "HKDF", false, ["deriveBits"]);
+  const params = { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: text.encode(info) };
+  return new Uint8Array(await crypto.subtle.deriveBits(params, base, length * 8));
+}
+
+async function expand(input: Bytes, prefix: string): Promise<Keys> {
+  const base = await crypto.subtle.importKey("raw", input, "HKDF", false, ["deriveKey"]);
   const params = (use: string) =>
-    ({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: text.encode(`qwa-up/v1/${use}`) });
+    ({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: text.encode(`${prefix}/${use}`) });
   const aes = (use: string) =>
     crypto.subtle.deriveKey(params(use), base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
   const [content, meta, access] = await Promise.all([
-    aes("content"), aes("meta"), crypto.subtle.deriveBits(params("access"), base, 256),
+    aes("content"), aes("meta"), hkdf(input, `${prefix}/access`, 32),
   ]);
-  return { content, meta, access: toBase64url(new Uint8Array(access)) };
+  return { content, meta, access: toBase64url(access) };
+}
+
+/** 20 characters from a 32-character set without lookalikes: 100 bits. */
+export function makePassword(): string {
+  const set = "abcdefghjkmnpqrstuvwxyz023456789";
+  const chars = Array.from(randomBytes(20), (b) => set[b % 32]).join("");
+  return chars.match(/.{5}/g)!.join("-");
 }
 
 async function seal(key: CryptoKey, aad: string, plain: Bytes): Promise<Bytes> {

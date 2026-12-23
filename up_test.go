@@ -47,7 +47,7 @@ func setup(t *testing.T) *app {
 		}
 	}
 	a.srv = &Server{store: a.store, cfg: Config{MaxUpload: 1 << 30, MaxDownloads: 1000, UploadsEnabled: true,
-		CreatesPerHour: 1000, BytesPerHour: 1 << 40, ReadsPerHour: 100000}}
+		CreatesPerHour: 1000, BytesPerHour: 1 << 40, ReadsPerHour: 100000, MissesPerHour: 100000}}
 	a.http = httptest.NewServer(a.srv.Handler())
 	t.Cleanup(func() { a.http.Close(); db.Close() })
 	return a
@@ -219,6 +219,51 @@ func TestTokensAreRequiredAndSeparate(t *testing.T) {
 	}
 	a.want(204, "DELETE", "/files/"+f.id, f.del, nil)
 	a.erased(f)
+}
+
+func TestPasswordProtectedFile(t *testing.T) {
+	a := setup(t)
+	f, link := file{access: randomToken(32), del: randomToken(32)}, randomToken(32)
+	hash := base64.RawURLEncoding.EncodeToString(hashToken(link))
+	var in map[string]any
+	_ = json.Unmarshal(body(f, 5, 1, 3600), &in)
+	in["link_hash"] = hash
+	b, _ := json.Marshal(in)
+	out := a.want(201, "POST", "/uploads", "", b)
+	f.id, f.upload = field(out, "id"), field(out, "upload_token")
+	a.want(204, "PUT", "/uploads/"+f.id+"/chunks/0", f.upload, make([]byte, 5+chunkOverhead))
+	a.want(200, "POST", "/uploads/"+f.id+"/complete", f.upload, nil)
+
+	// The link alone reveals only that a password is needed, and cannot burn the file.
+	got := a.want(401, "GET", "/files/"+f.id, link, nil)
+	if s := strings.TrimSpace(string(got)); s != `{"error":"password_required"}` {
+		t.Fatalf("link alone revealed %s", s)
+	}
+	a.want(404, "POST", "/files/"+f.id+"/downloads", link, nil)
+	a.want(404, "GET", "/files/"+f.id, randomToken(32), nil)
+	a.want(200, "GET", "/files/"+f.id, f.access, nil)
+	a.want(201, "POST", "/files/"+f.id+"/downloads", f.access, nil)
+	a.want(404, "GET", "/files/"+f.id, link, nil) // spent, so not even that is revealed
+
+	for _, bad := range []any{"short", in["access_hash"]} {
+		in["link_hash"] = bad
+		b, _ := json.Marshal(in)
+		a.want(400, "POST", "/uploads", "", b)
+	}
+}
+
+func TestGuessingIsLimited(t *testing.T) {
+	a := setup(t)
+	f := a.ready(5)
+	a.srv.cfg.MissesPerHour = 3
+	for range 10 {
+		a.want(200, "GET", "/files/"+f.id, f.access, nil) // correct tokens never count
+	}
+	a.want(404, "GET", "/files/"+f.id, randomToken(32), nil)
+	a.want(404, "POST", "/files/"+f.id+"/downloads", randomToken(32), nil)
+	a.want(404, "GET", "/files/"+f.id, randomToken(32), nil)
+	a.want(429, "GET", "/files/"+f.id, randomToken(32), nil)
+	a.want(429, "GET", "/files/"+f.id, f.access, nil)
 }
 
 func TestExpiry(t *testing.T) {

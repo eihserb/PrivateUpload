@@ -1,5 +1,5 @@
-import { call, explain, retrying } from "./api.ts";
-import { chunkCount, decryptChunk, decryptMeta, deriveKeys, parseSecret, safeName, type Keys, type Meta } from "./crypto.ts";
+import { ApiError, call, explain, retrying } from "./api.ts";
+import { chunkCount, decryptChunk, decryptMeta, deriveKeys, parseSecret, safeName, type Bytes, type Keys, type Meta } from "./crypto.ts";
 import { el, formatDate, formatSize, progress, show, warnBeforeLeaving } from "./ui.ts";
 
 type Info = { size: number; meta: string; downloads_left: number; expires_at: string };
@@ -7,6 +7,7 @@ type Info = { size: number; meta: string; downloads_left: number; expires_at: st
 const id = location.pathname.slice(1);
 const button = el<HTMLButtonElement>("download");
 const message = el("message");
+let secret: Bytes;
 let keys: Keys;
 let meta: Meta;
 // Kept between attempts so a retry continues the same download instead of using another.
@@ -19,19 +20,54 @@ function stop(title: string, detail: string): void {
   show("stopped");
 }
 
+const isError = (e: unknown, code: string) => e instanceof ApiError && e.code === code;
+
 async function load(): Promise<void> {
-  const secret = parseSecret(location.hash.slice(1));
-  if (!secret) return stop("This link is incomplete", "Part of the link after the # is missing. Ask the sender to copy the whole link again.");
+  const parsed = parseSecret(location.hash.slice(1));
+  if (!parsed) return stop("This link is incomplete", "Part of the link after the # is missing. Ask the sender to copy the whole link again.");
+  secret = parsed;
   keys = await deriveKeys(secret);
-  let info: Info;
   try {
-    info = await (await call("GET", `/files/${id}`, { token: keys.access })).json() as Info;
+    await ready(await getInfo(keys));
   } catch (e) {
+    if (isError(e, "password_required")) return show("locked");
     const text = explain(e);
-    return text.startsWith("Gone")
+    return isError(e, "gone")
       ? stop(text, "This file was downloaded, expired or deleted, or the link has a mistake in it.")
       : stop("The file couldn't be loaded", text);
   }
+}
+
+const getInfo = async (k: Keys): Promise<Info> =>
+  await (await call("GET", `/files/${id}`, { token: k.access })).json() as Info;
+
+el("unlock").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = el<HTMLInputElement>("password");
+  const submit = el<HTMLButtonElement>("unlock-button");
+  const note = el("unlock-message");
+  if (!field.value || submit.disabled) return;
+  submit.disabled = true;
+  submit.textContent = "Checking";
+  note.textContent = "";
+  try {
+    const tried = await deriveKeys(secret, field.value);
+    const info = await getInfo(tried);
+    keys = tried;
+    field.value = "";
+    await ready(info);
+  } catch (e) {
+    note.textContent = isError(e, "gone") ? "Wrong key. Try again." : explain(e);
+    // The file may have gone while the password was being typed.
+    if (isError(e, "gone")) await getInfo(await deriveKeys(secret)).catch((e2) => { if (isError(e2, "gone")) void load(); });
+    field.select();
+  } finally {
+    submit.disabled = false;
+    submit.textContent = "Unlock";
+  }
+});
+
+async function ready(info: Info): Promise<void> {
   try {
     meta = await decryptMeta(keys, Uint8Array.fromBase64(info.meta));
     if (meta.size !== info.size) throw new Error("size mismatch");
