@@ -1,6 +1,8 @@
 import { ApiError, call, explain, retrying } from "./api.ts";
-import { chunkCount, decryptChunk, decryptMeta, deriveKeys, parseSecret, safeName, type Bytes, type Keys, type Meta } from "./crypto.ts";
-import { el, formatDate, formatSize, progress, show, warnBeforeLeaving } from "./ui.ts";
+import { chunkCount, cleanText, decryptChunk, decryptMeta, deriveKeys, parseSecret, safeName, type Bytes, type Keys, type Meta } from "./crypto.ts";
+import { hashBlob, newHash } from "./hash.ts";
+import { hashPanel } from "./hashpanel.ts";
+import { el, enableCopyButtons, formatDate, formatSize, progress, show, warnBeforeLeaving } from "./ui.ts";
 
 type Info = { size: number; meta: string; downloads_left: number; expires_at: string };
 
@@ -14,6 +16,9 @@ let meta: Meta;
 // Kept between attempts so a retry continues the same download instead of using another.
 let session = "";
 const parts: Blob[] = [];
+const hash = newHash("SHA-256");
+let sha256 = "";
+const understood = el<HTMLInputElement>("understood");
 
 function stop(title: string, detail: string): void {
   el("stopped-title").textContent = title;
@@ -75,6 +80,14 @@ async function ready(info: Info): Promise<void> {
   } catch {
     return stop("This file can't be trusted", "Its details don't match the link, so it may have been altered. Don't download it.");
   }
+  const title = cleanText(meta.title ?? "");
+  const description = cleanText(meta.description ?? "");
+  el("title-row").hidden = !title;
+  el("title").textContent = title;
+  el("description-row").hidden = !description;
+  el("description").textContent = description;
+  el("warning").hidden = !meta.malware;
+  button.disabled = Boolean(meta.malware) && !understood.checked;
   el("name").textContent = safeName(meta.name);
   el("size").textContent = formatSize(meta.size);
   el("left").textContent = info.downloads_left === 1 ? "1. The file is deleted after this download." : String(info.downloads_left);
@@ -92,12 +105,15 @@ async function fetchAll(): Promise<void> {
       const res = await call("GET", `/files/${id}/chunks/${n}`, { token: session });
       return new Uint8Array(await res.arrayBuffer());
     });
-    const part = new Blob([await decryptChunk(keys, n, meta.size, sealed)]);
+    const plain = await decryptChunk(keys, n, meta.size, sealed);
+    const part = new Blob([plain]);
     parts.push(part);
+    hash.update(plain);
     done += part.size;
     progress(done, meta.size, "Received and decrypted");
   }
   if (done !== meta.size) throw new Error("size mismatch");
+  sha256 ||= hash.digest().toHex();
 }
 
 let url = "";
@@ -110,7 +126,9 @@ function save(): void {
   a.click();
 }
 
+understood.addEventListener("change", () => { button.disabled = !understood.checked; });
 button.addEventListener("click", async () => {
+  if (meta.malware && !understood.checked) return;
   message.textContent = "";
   progress(0, meta.size, "Received and decrypted");
   show("working");
@@ -127,12 +145,23 @@ button.addEventListener("click", async () => {
   } finally {
     warnBeforeLeaving(false);
   }
+  if (meta.hash) {
+    const algorithm = meta.hash.length === 64 ? "SHA-256" : "SHA-512";
+    el("progress-text").textContent = "Checking the sender's hash";
+    if (meta.hash !== (algorithm === "SHA-256" ? sha256 : await hashBlob(algorithm, new Blob(parts))))
+      return stop("This isn't the file the sender described", "Its hash doesn't match the one they gave, so nothing was saved.");
+    el("hash-checked").textContent = `It matches the ${algorithm} hash the sender gave.`;
+  }
+  hashes.reset();
+  el("done-malware").hidden = !meta.malware;
   save();
   show("done");
   // If this fails, the server deletes the file when the session runs out.
   await retrying(() => call("POST", `/files/${id}/finish`, { token: session })).catch(() => {});
 });
 el("save-again").addEventListener("click", save);
+const hashes = hashPanel(() => new Blob(parts), () => sha256);
+enableCopyButtons();
 addEventListener("hashchange", () => location.reload());
 
 void load().catch(() => stop("This browser isn't supported", "Update your browser, then open the link again."));

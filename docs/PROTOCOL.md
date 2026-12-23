@@ -43,7 +43,11 @@ The file is split into 8 MiB chunks; an empty file has one empty chunk. Each is 
 The additional data is the ASCII string `qwa-up/v1/chunk/INDEX/TOTAL/SIZE`: decimal, zero-based index, with the file size in bytes. A chunk that is moved, dropped or altered therefore fails to decrypt. Chunks from another file fail because every file has its own key.
 
 ## Metadata
-JSON with `name` and `size`, preceded by its length as a 4-byte big-endian number, zero-padded to 4096 bytes and encrypted the same way with additional data `qwa-up/v1/meta`. Padding hides the filename length. The recipient's browser rejects the file if the encrypted `size` disagrees with the server's.
+JSON with `name` and `size`, preceded by its length as a 4-byte big-endian number, zero-padded to 4096 bytes and encrypted the same way with additional data `qwa-up/v1/meta`. Padding hides the length of the details.
+
+Optional fields: `title` and `description` (strings), `malware` (`true` if the sender says the file may be malicious) and `hash` (the SHA-256 or SHA-512 the sender expects, in lowercase hex). A wrong type makes the whole metadata invalid.
+
+The sender's browser checks `hash` before completing the upload, and the recipient's browser checks it again before saving. The recipient must accept a warning before downloading a file marked `malware`. The server can't see these fields, so it can't enforce the warning itself. The recipient's browser rejects the file if the encrypted `size` disagrees with the server's.
 
 ## Retrieval
 1. Opening the link reads the metadata and uses no download.

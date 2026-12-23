@@ -36,6 +36,19 @@
 <div class="field"><label for="password">Password (optional)</label>
 <div class="row"><input id="password" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="strength"><button id="reveal" type="button">Show</button><button id="generate" type="button">Generate</button></div>
 <p id="strength" class="muted" role="status"></p></div>
+<details id="extras" class="more"><summary>More options</summary>
+<div class="field"><label for="title">Title (optional)</label>
+<input id="title" maxlength="80" autocomplete="off" aria-describedby="private-note"></div>
+<div class="field"><label for="description">Description (optional)</label>
+<textarea id="description" rows="3" maxlength="500" autocomplete="off" aria-describedby="private-note"></textarea>
+<p id="private-note" class="muted">Encrypted with the file. We can't read either of them.</p></div>
+<div class="field"><label for="expected">Expected SHA-256 or SHA-512 (optional)</label>
+<input id="expected" autocomplete="off" spellcheck="false" aria-describedby="expected-note">
+<p id="expected-note" class="muted">If you give one, a file that doesn't match won't be shared, and the recipient's browser checks it again.</p></div>
+</details>
+<label class="check"><input type="checkbox" id="malware" autocomplete="off"> This file may contain malware</label>
+<div id="malware-note" class="warning" role="status" hidden><p><strong>Lmao, nice try, skid.</strong></p>
+<p>This file will be marked as potentially malicious, and recipients must accept a warning before they can download it. Marking it doesn't make spreading malware okay. Only share samples with people who expect them.</p></div>
 <button id="start" class="primary" disabled>Encrypt &amp; Upload</button>
 <p id="message" class="message" role="alert"></p>
 </div>
@@ -49,15 +62,28 @@
 <section id="done" data-view hidden>
 <h1 tabindex="-1">Encrypted. Uploaded. Ready to disappear.</h1>
 <p id="rules"></p>
+<p id="done-malware" hidden>Marked as potentially malicious. Recipients will see a warning first.</p>
 <div class="box">
 <div class="field"><label for="share">Share link</label>
-<div class="row"><input id="share" readonly><button class="primary" data-copy="share" aria-label="Copy share link">Copy</button></div></div>
+<div class="row"><input id="share" readonly><button class="primary" data-copy="share" aria-label="Copy share link">Copy</button></div>
+<p><button id="show-qr" aria-expanded="false" aria-controls="qr">Show QR code</button></p>
+<div id="qr" hidden><div id="qr-code"></div><p class="muted">Made on your device. It contains the key, so treat it like the link itself.</p></div></div>
 <div class="field"><label for="remove">Delete link, for you only</label>
 <div class="row"><input id="remove" readonly><button data-copy="remove" aria-label="Copy delete link">Copy</button></div></div>
 <div id="password-field" class="field" hidden><label for="used-password">Password. Send it separately from the link.</label>
 <div class="row"><input id="used-password" readonly autocomplete="off"><button data-copy="used-password" aria-label="Copy password">Copy</button></div></div>
 <p id="copied" role="status"></p>
 <p>Save these links now. The share link contains the key, so we can't recover it if it's lost. The same goes for the password.</p>
+<details class="more"><summary>File hashes</summary>
+<p class="muted">A hash is a fingerprint. If two match, the files are identical. It doesn't tell you a file is safe.</p>
+<div class="field"><label for="sha256">SHA-256</label>
+<div class="row"><input id="sha256" readonly><button data-copy="sha256" aria-label="Copy SHA-256">Copy</button></div></div>
+<div class="field"><label for="sha512">SHA-512</label>
+<div class="row"><input id="sha512" readonly><button id="work-sha512" aria-label="Calculate SHA-512">Calculate</button><button id="copy-sha512" data-copy="sha512" aria-label="Copy SHA-512" hidden>Copy</button></div></div>
+<form id="compare-form" class="field"><label for="compare">Compare with a hash you were given</label>
+<div class="row"><input id="compare" autocomplete="off" spellcheck="false" aria-describedby="compare-result"><button>Compare</button></div>
+<p id="compare-result" role="status"></p></form>
+</details>
 <button id="again">Upload another file</button>
 </div>
 </section>

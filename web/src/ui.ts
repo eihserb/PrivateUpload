@@ -31,3 +31,17 @@ export function warnBeforeLeaving(on: boolean): void {
   leaving = on;
 }
 const stay = (e: Event) => e.preventDefault();
+
+export function enableCopyButtons(): void {
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy]"))
+    b.addEventListener("click", async () => {
+      const field = el<HTMLInputElement>(b.dataset["copy"]!);
+      try {
+        await navigator.clipboard.writeText(field.value);
+        el("copied").textContent = "Copied.";
+      } catch {
+        field.select();
+        el("copied").textContent = "Your browser blocked copying. The text is selected, so copy it by hand.";
+      }
+    });
+}

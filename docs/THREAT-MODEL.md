@@ -22,6 +22,8 @@
 - **Browser history** stores the full link on both devices.
 - **We can see** the file's size, timing and download count, and connecting IP addresses in passing.
 - **Malware cannot be scanned** because we cannot read files. We rely on reports, and cannot check whether a report is true.
+- **The malware mark is only the sender's word.** A dishonest sender simply won't set it, and a modified page or other client can skip the warning.
+- **A matching hash proves the file is the same one, not that it is safe.** We never send hashes to anyone.
 - **False reports** can lead an operator to delete a harmless file. Reports never delete anything by themselves.
 - **Deletion is not forensic erasure.** SSDs and provider snapshots may keep old blocks.
 

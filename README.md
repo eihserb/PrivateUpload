@@ -7,6 +7,8 @@ Share a file through a link. It is encrypted in the browser before upload and de
 - Optional password, stretched with Argon2id and never sent to the server
 - Files up to 1 GiB, no account, no cookies, no analytics, no request logs
 - Interrupted downloads can continue without using another download
+- Encrypted title and description, QR codes made in your browser, and SHA-256 and SHA-512 checks
+- A malware mark that makes recipients accept a warning first
 - Abuse reports, and a private admin page to act on them
 - One Go program and PostgreSQL
 
@@ -28,7 +30,7 @@ Copyright (C) 2026 eihserb. Licensed under the [GNU AGPL, version 3](LICENSE).
 
 If you run a modified version for other people, the licence requires you to offer them your source. Point the footer's source link at your version.
 
-The bundled JetBrains Mono and IBM Plex Sans fonts have their own licence, the SIL Open Font License 1.1, in `web/theme/fonts`. The server uses [pgx](https://github.com/jackc/pgx) and the pages use [@noble/hashes](https://github.com/paulmillr/noble-hashes), both under the MIT licence.
+The bundled JetBrains Mono and IBM Plex Sans fonts have their own licence, the SIL Open Font License 1.1, in `web/theme/fonts`. The server uses [pgx](https://github.com/jackc/pgx) and the pages use [@noble/hashes](https://github.com/paulmillr/noble-hashes) and [qr](https://github.com/paulmillr/qr), all under the MIT licence.
 
 Report security problems as described in [SECURITY.md](SECURITY.md).
 

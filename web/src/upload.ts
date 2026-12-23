@@ -1,8 +1,11 @@
 import { call, explain, retrying } from "./api.ts";
 import {
-  CHUNK_SIZE, chunkCount, deriveKeys, encryptChunk, encryptMeta, hashToken, makePassword, randomBytes, safeName, toBase64url,
+  CHUNK_SIZE, chunkCount, cleanText, deriveKeys, encryptChunk, encryptMeta, hashToken, makePassword, randomBytes, safeName, toBase64url,
 } from "./crypto.ts";
-import { el, formatDate, formatSize, progress, show, warnBeforeLeaving } from "./ui.ts";
+import { newHash, parseHash } from "./hash.ts";
+import { hashPanel } from "./hashpanel.ts";
+import { drawQR } from "./qr.ts";
+import { el, enableCopyButtons, formatDate, formatSize, progress, show, warnBeforeLeaving } from "./ui.ts";
 
 const MAX_BYTES = 1024 ** 3;
 const input = el<HTMLInputElement>("file");
@@ -10,6 +13,12 @@ const drop = el("drop");
 const start = el<HTMLButtonElement>("start");
 const message = el("message");
 const password = el<HTMLInputElement>("password");
+const title = el<HTMLInputElement>("title");
+const description = el<HTMLTextAreaElement>("description");
+const expected = el<HTMLInputElement>("expected");
+const malware = el<HTMLInputElement>("malware");
+class HashMismatch extends Error {}
+let sha256 = "";
 let file: File | null = null;
 let running: AbortController | null = null;
 
@@ -29,7 +38,15 @@ async function upload(f: File, pass: string, signal: AbortSignal) {
   const deleteToken = toBase64url(randomBytes(32));
   const keys = await deriveKeys(secret, pass);
   signal.throwIfAborted();
-  const meta = await encryptMeta(keys, { name: f.name, size: f.size });
+  const given = parseHash(expected.value);
+  const about = { title: cleanText(title.value), description: cleanText(description.value) };
+  const meta = await encryptMeta(keys, {
+    name: f.name, size: f.size,
+    ...(about.title && { title: about.title }), ...(about.description && { description: about.description }),
+    ...(malware.checked && { malware: true }), ...(given && { hash: given.hex }),
+  });
+  const hash = newHash("SHA-256");
+  const second = given?.algorithm === "SHA-512" ? newHash("SHA-512") : null;
   const created = await (await call("POST", "/uploads", {
     signal,
     json: {
@@ -48,10 +65,15 @@ async function upload(f: File, pass: string, signal: AbortSignal) {
     for (let n = 0; n < chunkCount(f.size); n++) {
       const from = n * CHUNK_SIZE;
       const plain = new Uint8Array(await f.slice(from, from + CHUNK_SIZE).arrayBuffer());
+      hash.update(plain);
+      second?.update(plain);
       const sealed = await encryptChunk(keys, n, f.size, plain);
       await retrying(() => call("PUT", `/uploads/${id}/chunks/${n}`, { token, body: sealed, signal }), signal);
       progress(from + plain.length, f.size, "Encrypted and sent");
     }
+    sha256 = hash.digest().toHex();
+    // Nobody can download the file until it is completed, so a wrong file never goes out.
+    if (given && given.hex !== (second ? second.digest().toHex() : sha256)) throw new HashMismatch();
     const done = await (await call("POST", `/uploads/${id}/complete`, { token, signal })).json() as { expires_at: string };
     return {
       share: `${location.origin}/${id}#${toBase64url(secret)}`,
@@ -94,6 +116,11 @@ el("generate").addEventListener("click", () => {
 
 start.addEventListener("click", async () => {
   if (!file || running) return;
+  if (expected.value.trim() && !parseHash(expected.value)) {
+    message.textContent = "The expected hash isn't a SHA-256 or SHA-512 hash. Check it, or clear the box.";
+    el<HTMLDetailsElement>("extras").open = true;
+    return expected.focus();
+  }
   running = new AbortController();
   message.textContent = "";
   progress(0, file.size, "Encrypted and sent");
@@ -105,12 +132,15 @@ start.addEventListener("click", async () => {
     el<HTMLInputElement>("used-password").value = password.value;
     el<HTMLInputElement>("share").value = links.share;
     el<HTMLInputElement>("remove").value = links.remove;
+    hashes.reset();
+    el("done-malware").hidden = !malware.checked;
     const downloads = Number(el<HTMLSelectElement>("downloads").value);
     el("rules").textContent =
       `Deleted after ${downloads === 1 ? "one download" : `${downloads} downloads`} or on ${formatDate(links.expires)}, whichever comes first.`;
     show("done");
   } catch (e) {
-    message.textContent = running.signal.aborted ? "Upload cancelled." : e instanceof DOMException && e.name === "NotReadableError"
+    message.textContent = running.signal.aborted ? "Upload cancelled." : e instanceof HashMismatch
+      ? "This file doesn't match the hash you expected, so the upload was cancelled and nothing was shared. Check you have the right file and hash." : e instanceof DOMException && e.name === "NotReadableError"
       ? "Your browser couldn't read that file. It may have moved or changed. Choose it again." : explain(e);
     show("choose", false);
     start.focus();
@@ -122,15 +152,13 @@ start.addEventListener("click", async () => {
 
 el("cancel").addEventListener("click", () => running?.abort());
 el("again").addEventListener("click", () => location.reload());
-
-for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy]"))
-  b.addEventListener("click", async () => {
-    const field = el<HTMLInputElement>(b.dataset["copy"]!);
-    try {
-      await navigator.clipboard.writeText(field.value);
-      el("copied").textContent = "Copied.";
-    } catch {
-      field.select();
-      el("copied").textContent = "Your browser blocked copying. The link is selected, so copy it by hand.";
-    }
-  });
+malware.addEventListener("change", () => { el("malware-note").hidden = !malware.checked; });
+el("show-qr").addEventListener("click", () => {
+  const box = el("qr");
+  box.hidden = !box.hidden;
+  el("show-qr").textContent = box.hidden ? "Show QR code" : "Hide QR code";
+  el("show-qr").setAttribute("aria-expanded", String(!box.hidden));
+  if (!box.hidden) drawQR(el("qr-code"), el<HTMLInputElement>("share").value, "QR code of the share link");
+});
+const hashes = hashPanel(() => file!, () => sha256);
+enableCopyButtons();

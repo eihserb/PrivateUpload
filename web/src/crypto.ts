@@ -9,7 +9,16 @@ const ARGON2 = { t: 3, m: 65536, p: 1, dkLen: 32 };
 
 export type Bytes = Uint8Array<ArrayBuffer>;
 export type Keys = { content: CryptoKey; meta: CryptoKey; access: string };
-export type Meta = { name: string; size: number };
+export type Meta = {
+  name: string;
+  size: number;
+  title?: string;
+  description?: string;
+  /** The sender says the file may be malicious. */
+  malware?: boolean;
+  /** SHA-256 or SHA-512 the sender expects, in lowercase hex. */
+  hash?: string;
+};
 
 const text = new TextEncoder();
 
@@ -95,7 +104,7 @@ export const decryptChunk = (keys: Keys, index: number, size: number, sealed: By
 
 export async function encryptMeta(keys: Keys, meta: Meta): Promise<Bytes> {
   const json = text.encode(JSON.stringify(meta));
-  if (json.length > META_PLAIN - 4) throw new Error("filename too long");
+  if (json.length > META_PLAIN - 4) throw new Error("details too long");
   const plain = new Uint8Array(META_PLAIN);
   new DataView(plain.buffer).setUint32(0, json.length);
   plain.set(json, 4);
@@ -106,10 +115,19 @@ export async function decryptMeta(keys: Keys, sealed: Bytes): Promise<Meta> {
   const plain = await open(keys.meta, "qwa-up/v1/meta", sealed);
   const length = new DataView(plain.buffer).getUint32(0);
   const meta: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plain.subarray(4, 4 + length)));
-  const { name, size } = meta as Partial<Meta>;
-  if (typeof name !== "string" || !Number.isSafeInteger(size) || size! < 0) throw new Error("bad metadata");
-  return { name, size: size! };
+  const { name, size, title, description, malware, hash } = meta as Partial<Meta>;
+  const optional = (v: unknown, type: string) => v === undefined || typeof v === type;
+  if (typeof name !== "string" || !Number.isSafeInteger(size) || size! < 0 || !optional(title, "string") ||
+    !optional(description, "string") || !optional(malware, "boolean") || !optional(hash, "string") ||
+    (hash !== undefined && !/^([0-9a-f]{64}|[0-9a-f]{128})$/.test(hash))) throw new Error("bad metadata");
+  return {
+    name, size: size!, ...(title !== undefined && { title }), ...(description !== undefined && { description }),
+    ...(malware !== undefined && { malware }), ...(hash !== undefined && { hash }),
+  };
 }
+
+/** Removes control characters and text-direction tricks from the sender's words, keeping new lines. */
+export const cleanText = (s: string): string => s.replace(/(?!\n)\p{Cc}|[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, "").trim();
 
 /** Replaces path separators, control characters and text-direction tricks such as "exe.gpj" lookalikes. */
 export function safeName(name: string): string {

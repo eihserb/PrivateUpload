@@ -30,8 +30,11 @@
 </section>
 <section id="ready" data-view hidden>
 <h1 tabindex="-1">A file for you</h1>
+<div id="warning" class="warning" hidden><h2>WARNING: potentially malicious file</h2>
+<p>The sender has declared that this file may contain malware. Do not run it on your personal or production system. This is the sender's own statement, not the result of a scan.</p>
+<label class="check"><input type="checkbox" id="understood" autocomplete="off"> I understand and still want to download it</label></div>
 <div class="box">
-<dl><dt>Name</dt><dd id="name"></dd><dt>Size</dt><dd id="size"></dd><dt>Downloads left</dt><dd id="left"></dd><dt>Expires</dt><dd id="expires"></dd></dl>
+<dl><div id="title-row" hidden><dt>Title</dt><dd id="title"></dd></div><div id="description-row" hidden><dt>Description</dt><dd id="description" class="details"></dd></div><dt>Name</dt><dd id="name"></dd><dt>Size</dt><dd id="size"></dd><dt>Downloads left</dt><dd id="left"></dd><dt>Expires</dt><dd id="expires"></dd></dl>
 <button id="download" class="primary">Download</button>
 <p id="message" class="message" role="alert"></p>
 </div>
@@ -43,8 +46,20 @@
 </section>
 <section id="done" data-view hidden>
 <h1 tabindex="-1">Decrypted and checked</h1>
-<p>Your browser is saving the file. Keep this page open until you've checked it arrived.</p>
-<button id="save-again">Save again</button>
+<p>Your browser is saving the file. Keep this page open until you've checked it arrived. <span id="hash-checked"></span></p>
+<p id="done-malware" class="warning" hidden>Remember: the sender said this file may contain malware. Don't open it on a system you care about.</p>
+<div class="box"><p><button id="save-again">Save again</button></p>
+<details class="more"><summary>File hashes</summary>
+<p class="muted">A hash is a fingerprint. If two match, the files are identical. It doesn't tell you a file is safe.</p>
+<div class="field"><label for="sha256">SHA-256</label>
+<div class="row"><input id="sha256" readonly><button data-copy="sha256" aria-label="Copy SHA-256">Copy</button></div></div>
+<div class="field"><label for="sha512">SHA-512</label>
+<div class="row"><input id="sha512" readonly><button id="work-sha512" aria-label="Calculate SHA-512">Calculate</button><button id="copy-sha512" data-copy="sha512" aria-label="Copy SHA-512" hidden>Copy</button></div></div>
+<form id="compare-form" class="field"><label for="compare">Compare with a hash you were given</label>
+<div class="row"><input id="compare" autocomplete="off" spellcheck="false" aria-describedby="compare-result"><button>Compare</button></div>
+<p id="compare-result" role="status"></p></form>
+</details>
+<p id="copied" role="status"></p></div>
 </section>
 <section id="stopped" data-view hidden><h1 id="stopped-title" tabindex="-1"></h1><p id="stopped-text"></p></section>
 </main>
