@@ -19,6 +19,9 @@ HKDF-SHA-256 with an empty salt turns `SECRET` into three independent values:
 
 The server stores only the SHA-256 of the access token. Downloads must present the token, so someone who knows only the ID cannot read the metadata or burn the file. The token does not reveal `SECRET`.
 
+## Reports
+The report page keeps only the ID from a pasted link and drops everything after `#`. It also removes keys from links in the details box, and the server repeats that check.
+
 ## Passwords
 With a password, all three values also depend on it:
 

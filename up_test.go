@@ -36,7 +36,7 @@ func setup(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(t.Context(), `DROP TABLE IF EXISTS sessions, uploads, schema_migrations`); err != nil {
+	if _, err := db.Exec(t.Context(), `DROP TABLE IF EXISTS sessions, uploads, reports, settings, schema_migrations`); err != nil {
 		t.Fatal(err)
 	}
 	a := &app{T: t, logs: &bytes.Buffer{}, store: &Store{db: db, dir: t.TempDir(), maxTotal: 100 << 20}}
@@ -47,7 +47,7 @@ func setup(t *testing.T) *app {
 		}
 	}
 	a.srv = &Server{store: a.store, cfg: Config{MaxUpload: 1 << 30, MaxDownloads: 1000, UploadsEnabled: true,
-		CreatesPerHour: 1000, BytesPerHour: 1 << 40, ReadsPerHour: 100000, MissesPerHour: 100000}}
+		CreatesPerHour: 1000, BytesPerHour: 1 << 40, ReadsPerHour: 100000, MissesPerHour: 100000, ReportsPerHour: 1000}}
 	a.http = httptest.NewServer(a.srv.Handler())
 	t.Cleanup(func() { a.http.Close(); db.Close() })
 	return a
@@ -384,7 +384,7 @@ func TestClientAddress(t *testing.T) {
 func TestPagesAndQuietLogs(t *testing.T) {
 	a := setup(t)
 	f := a.ready(1)
-	for path, code := range map[string]int{"/": 200, "/" + f.id: 200, "/d/" + f.id: 200, "/healthz": 204,
+	for path, code := range map[string]int{"/": 200, "/" + f.id: 200, "/d/" + f.id: 200, "/report": 200, "/healthz": 204,
 		"/assets/upload.js": 200, "/assets/qwa.css": 200, "/favicon.ico": 404, "/download.html": 404} {
 		res, err := http.Get(a.http.URL + path)
 		if err != nil {
@@ -409,5 +409,123 @@ func TestPagesAndQuietLogs(t *testing.T) {
 		if strings.Contains(logs, secret) {
 			t.Errorf("log contains %q", secret)
 		}
+	}
+}
+
+func (a *app) report(code int, id, reason, details string) {
+	a.Helper()
+	b, _ := json.Marshal(map[string]string{"id": id, "reason": reason, "details": details})
+	a.want(code, "POST", "/reports", "", b)
+}
+
+func (a *app) reports() []Report {
+	a.Helper()
+	r, err := a.store.Reports(a.Context(), 100)
+	if err != nil {
+		a.Fatal(err)
+	}
+	return r
+}
+
+func TestReports(t *testing.T) {
+	a := setup(t)
+	f := a.ready(1)
+	key := randomToken(32)
+	a.report(202, f.id, "malware", "see https://up.qwa.lol/"+f.id+"#"+key)
+	a.report(202, randomToken(16), "malware", "") // same answer for an ID that does not exist
+	a.report(202, f.id, "child_abuse", strings.Repeat("é", 1000))
+	got := a.reports()
+	if len(got) != 2 || got[0].Reason != "child_abuse" || got[0].Size == nil {
+		t.Fatalf("unexpected reports: %+v", got)
+	}
+	if strings.Contains(got[1].Details, key) || !strings.Contains(got[1].Details, f.id) {
+		t.Errorf("key was not removed: %q", got[1].Details)
+	}
+	a.report(400, f.id, "nonsense", "")
+	a.report(400, "x", "other", "")
+	a.report(400, f.id, "other", strings.Repeat("a", 1001))
+	for range reportsPerFile + 5 {
+		a.report(202, f.id, "other", "")
+	}
+	if n := len(a.reports()); n != reportsPerFile {
+		t.Errorf("%d reports for one file, want %d", n, reportsPerFile)
+	}
+	a.exec(`UPDATE reports SET created_at = now() - interval '31 days'`)
+	a.cleanup()
+	if n := len(a.reports()); n != 0 {
+		t.Errorf("%d old reports kept", n)
+	}
+	a.srv.cfg.ReportsPerHour = 1
+	a.report(429, f.id, "other", "")
+}
+
+func TestAdmin(t *testing.T) {
+	a := setup(t)
+	f := a.ready(1)
+	a.report(202, f.id, "other", `<script>alert(1)</script>`)
+	a.report(202, f.id, "malware", "")
+	const password = "correct-horse-battery-staple"
+	h := a.srv.AdminHandler(password)
+	do := func(method, path, form string, edit func(*http.Request)) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost:8099"+path, strings.NewReader(form))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		r.SetBasicAuth("admin", password)
+		if edit != nil {
+			edit(r)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	for name, c := range map[string]struct {
+		code int
+		edit func(*http.Request)
+	}{
+		"no password":    {401, func(r *http.Request) { r.Header.Del("Authorization") }},
+		"wrong password": {401, func(r *http.Request) { r.SetBasicAuth("admin", "nope") }},
+		"other host":     {403, func(r *http.Request) { r.Host = "up.qwa.lol" }},
+		"other site":     {403, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }},
+	} {
+		if w := do("POST", "/delete", "id="+f.id, c.edit); w.Code != c.code {
+			t.Errorf("%s: got %d, want %d", name, w.Code, c.code)
+		}
+	}
+	a.want(200, "GET", "/files/"+f.id, f.access, nil) // none of those deleted it
+
+	a.cleanup()
+	page := do("GET", "/", "", nil)
+	if page.Code != 200 || !strings.Contains(page.Body.String(), f.id) || strings.Contains(page.Body.String(), "<script>") {
+		t.Fatalf("admin page: %d\n%s", page.Code, page.Body)
+	}
+	for path, code := range map[string]int{"/up.css": 200, "/fonts/ibm-plex-sans-latin-400-normal.woff2": 200, "/fonts/..%2fqwa.css": 400, "/fonts/none": 404} {
+		if w := do("GET", path, "", nil); w.Code != code {
+			t.Errorf("GET %s: got %d, want %d", path, w.Code, code)
+		}
+	}
+	do("POST", "/dismiss", "report=1", nil)
+	if n := len(a.reports()); n != 1 {
+		t.Errorf("%d reports after dismissing one, want 1", n)
+	}
+
+	do("POST", "/pause", "paused=true", nil)
+	a.want(503, "POST", "/uploads", "", body(f, 1, 1, 3600))
+	a.want(200, "GET", "/files/"+f.id, f.access, nil) // existing links still work
+	do("POST", "/pause", "paused=false", nil)
+	a.create(1, 1)
+
+	w := do("POST", "/delete", "id=https%3A%2F%2Fup.qwa.lol%2F"+f.id+"%23key", nil)
+	if w.Header().Get("Location") != "/?note=deleted" {
+		t.Errorf("delete by link: %s", w.Header().Get("Location"))
+	}
+	a.erased(f)
+	if r := a.reports(); len(r) != 1 || r[0].Size != nil {
+		t.Errorf("report should remain and show the file has gone: %+v", r)
+	}
+	if w := do("POST", "/delete", "id="+f.id, nil); w.Header().Get("Location") != "/?note=gone" {
+		t.Errorf("deleting twice: %s", w.Header().Get("Location"))
+	}
+	if strings.Contains(a.logs.String(), f.id) || strings.Contains(a.logs.String(), password) {
+		t.Error("log contains a file ID or the password")
 	}
 }

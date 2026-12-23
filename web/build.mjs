@@ -5,7 +5,7 @@ await rm("dist", { recursive: true, force: true });
 await mkdir("dist/assets", { recursive: true });
 await Promise.all([
   build({
-    entryPoints: ["src/upload.ts", "src/download.ts", "src/delete.ts"],
+    entryPoints: ["src/upload.ts", "src/download.ts", "src/delete.ts", "src/report.ts"],
     outdir: "dist/assets", bundle: true, format: "esm",
     banner: { js: "/* PrivateUpload, AGPL-3.0-only. Includes @noble/hashes, MIT: see /assets/LICENSE-noble-hashes.txt */" },
     target: "es2023", charset: "utf8",

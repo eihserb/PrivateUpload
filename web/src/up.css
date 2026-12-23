@@ -26,3 +26,11 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .row { flex-wrap: wrap; }
 .row input { flex-basis: 200px; }
 .field p { margin: 8px 0 0; }
+textarea { width: 100%; padding: 8px 12px; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--muted); border-radius: 0; resize: vertical; }
+fieldset { border: 0; padding: 0; margin: 0 0 24px; }
+legend { padding: 0; margin-bottom: 8px; }
+fieldset label { display: flex; padding: 8px 0; }
+fieldset input { accent-color: var(--accent); width: 18px; height: 18px; flex: none; margin: 4px 10px 0 0; }
+td form { margin-bottom: 8px; }
+td button { white-space: nowrap; }
+.details { overflow-wrap: anywhere; white-space: pre-wrap; }

@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,6 +45,8 @@ type Store struct {
 	db       *pgxpool.Pool
 	dir      string
 	maxTotal int64
+	// Unix time of the last cleanup that finished without errors.
+	cleanedAt atomic.Int64
 }
 
 func randomToken(n int) string {
@@ -349,7 +352,12 @@ func (s *Store) Cleanup(ctx context.Context) (int, error) {
 		errs = append(errs, s.purge(ctx, id))
 	}
 	errs = append(errs, s.removeOrphans(ctx))
-	return len(ids), errors.Join(errs...)
+	_, err = s.db.Exec(ctx, `DELETE FROM reports WHERE created_at < now() - $1::interval`, reportsKeptFor)
+	err = errors.Join(append(errs, err)...)
+	if err == nil {
+		s.cleanedAt.Store(time.Now().Unix())
+	}
+	return len(ids), err
 }
 
 // removeOrphans deletes contents that have no row, for example after a database restore.

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Report a file: qwa.lol</title>
+<link rel="stylesheet" href="/assets/qwa.css">
+<link rel="stylesheet" href="/assets/up.css">
+<script type="module" src="/assets/report.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+<a class="path" href="/">qwa.lol<span>/up</span></a>
+<nav aria-label="Main"><a href="https://qwa.lol/">All services</a></nav>
+</div></header>
+<main id="main" class="wrap">
+<noscript><p>Turn on JavaScript to use this page.</p></noscript>
+<section id="ask" data-view>
+<h1 tabindex="-1">Report a file</h1>
+<p>We can't see what files contain, so tell us what's wrong. We only receive what you enter here, never the key in the link.</p>
+<form id="report" class="box">
+<div class="field"><label for="link">Link to the file</label>
+<input id="link" required autocomplete="off" spellcheck="false"></div>
+<fieldset><legend>What's wrong with it?</legend>
+<label><input type="radio" name="reason" value="child_abuse"> Sexual content involving a child</label>
+<label><input type="radio" name="reason" value="malware"> Malware or phishing</label>
+<label><input type="radio" name="reason" value="private"> Private or intimate content shared without consent</label>
+<label><input type="radio" name="reason" value="copyright"> Copyright</label>
+<label><input type="radio" name="reason" value="other"> Something else illegal or harmful</label></fieldset>
+<div class="field"><label for="details">Details (optional)</label>
+<textarea id="details" rows="4" maxlength="1000" aria-describedby="details-note"></textarea>
+<p id="details-note" class="muted">Leave out your name and contact details, because we can't reply. We keep reports for up to 30 days.</p></div>
+<button id="send" class="primary">Send report</button>
+<p id="message" class="message" role="alert"></p>
+</form>
+<p class="note">If a child is in danger, contact the police. In the UK you can also report images to the <a href="https://report.iwf.org.uk/">Internet Watch Foundation</a>.</p>
+</section>
+<section id="done" data-view hidden><h1 tabindex="-1">Report sent</h1>
+<p>Thank you. We'll review it and delete the file if it breaks our rules. If the file has already gone, there's nothing more to do.</p></section>
+</main>
+<footer class="site-footer"><div class="wrap"><p>PrivateUpload, named in tribute to <a href="https://privatebin.info/">PrivateBin</a>. <a href="https://github.com/eihserb/PrivateUpload">Source code</a>. <a href="/report">Report a file</a></p></div></footer>
+</body>
+</html>

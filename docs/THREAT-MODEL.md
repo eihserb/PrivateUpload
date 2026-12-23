@@ -10,6 +10,8 @@
 | A leaked link | An optional password is needed to see the name, download or burn the file. Guessing is limited per address |
 | Two people downloading at once | The allowance is reduced in one atomic database update |
 | Disguised filenames | Control and text-direction characters are replaced; files are never opened in the page |
+| Outsiders reaching the admin page | It has its own port for SSH tunnels only, a separate password, and checks against requests from other sites |
+| Reports used to find real file IDs | The reply is the same whether or not the file exists |
 | Disk filling | Per-file, total-storage and per-address limits |
 
 ## What it does not protect against
@@ -19,7 +21,8 @@
 - **Recipients keep what they save.** Burning removes our copy only.
 - **Browser history** stores the full link on both devices.
 - **We can see** the file's size, timing and download count, and connecting IP addresses in passing.
-- **Malware cannot be scanned** because we cannot read files.
+- **Malware cannot be scanned** because we cannot read files. We rely on reports, and cannot check whether a report is true.
+- **False reports** can lead an operator to delete a harmless file. Reports never delete anything by themselves.
 - **Deletion is not forensic erasure.** SSDs and provider snapshots may keep old blocks.
 
 ## Data kept
@@ -32,6 +35,7 @@
 | Hash of upload token | Check permission | Upload completes |
 | Downloads left, lifetime, timestamps | Burn and expiry | File is deleted |
 | Hash of session token, session end | Allow retries | Session ends |
+| Abuse reports: file ID, reason, details, time | Act on abuse | Dismissed, or 30 days |
 | IP address or IPv6 /64, with counters | Rate limits | Memory only, one hour at most |
 
-A file is deleted after its last download, on expiry (seven days at most), or when its owner deletes it. Unfinished uploads are removed after six hours. No record of deleted files remains, except in database internals until they are recycled. Requests are not logged.
+A file is deleted after its last download, on expiry (seven days at most), or when its owner deletes it. Unfinished uploads are removed after six hours. No record of deleted files remains, except in database internals until they are recycled. Requests are not logged. Admin actions are logged by type and time, without file IDs.

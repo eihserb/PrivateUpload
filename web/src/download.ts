@@ -6,6 +6,7 @@ type Info = { size: number; meta: string; downloads_left: number; expires_at: st
 
 const id = location.pathname.slice(1);
 const button = el<HTMLButtonElement>("download");
+el<HTMLAnchorElement>("report-link").href = `/report#${id}`;
 const message = el("message");
 let secret: Bytes;
 let keys: Keys;

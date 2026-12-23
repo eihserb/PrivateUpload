@@ -30,6 +30,7 @@ type Config struct {
 	BytesPerHour   int64
 	ReadsPerHour   int64
 	MissesPerHour  int64
+	ReportsPerHour int64
 }
 
 type Server struct {
@@ -126,7 +127,12 @@ func decodeHash(s string) ([]byte, bool) {
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.UploadsEnabled {
+	paused, err := s.store.UploadsPaused(r.Context())
+	if err != nil {
+		fail(w, "create", err)
+		return
+	}
+	if paused || !s.cfg.UploadsEnabled {
 		problem(w, http.StatusServiceUnavailable, "uploads_paused")
 		return
 	}
@@ -286,6 +292,7 @@ func (s *Server) Handler() http.Handler {
 		page("download.html")(w, r)
 	})
 	mux.HandleFunc("GET /d/{id}", page("delete.html"))
+	mux.HandleFunc("GET /report", page("report.html"))
 	mux.Handle("GET /assets/", http.FileServerFS(dist))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := s.store.db.Ping(r.Context()); err != nil {
@@ -310,6 +317,7 @@ func (s *Server) Handler() http.Handler {
 	api("POST /api/v1/uploads", s.create)
 	api("PUT /api/v1/uploads/{id}/chunks/{n}", s.putChunk)
 	api("POST /api/v1/uploads/{id}/complete", s.complete)
+	api("POST /api/v1/reports", s.report)
 	api("GET /api/v1/files/{id}", s.tokens(s.info))
 	api("DELETE /api/v1/files/{id}", s.remove)
 	api("POST /api/v1/files/{id}/downloads", s.tokens(s.startDownload))

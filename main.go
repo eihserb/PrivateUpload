@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -85,6 +86,7 @@ func serve(ctx context.Context, store *Store) error {
 		{&cfg.BytesPerHour, "UPLOAD_BYTES_PER_HOUR", 5 << 30},
 		{&cfg.ReadsPerHour, "REQUESTS_PER_HOUR", 10000},
 		{&cfg.MissesPerHour, "WRONG_TOKENS_PER_HOUR", 60},
+		{&cfg.ReportsPerHour, "REPORTS_PER_HOUR", 10},
 	} {
 		n, err := envInt(v.name, v.fallback)
 		if err != nil {
@@ -107,9 +109,13 @@ func serve(ctx context.Context, store *Store) error {
 		}
 	}()
 
+	app := &Server{store: store, cfg: cfg}
+	if err := serveAdmin(ctx, app); err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              env("LISTEN", ":8080"),
-		Handler:           (&Server{store: store, cfg: cfg}).Handler(),
+		Handler:           app.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       10 * time.Minute,
 		WriteTimeout:      10 * time.Minute,
@@ -128,6 +134,37 @@ func serve(ctx context.Context, store *Store) error {
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	return nil
+}
+
+// serveAdmin starts the operator page if ADMIN_LISTEN is set.
+func serveAdmin(ctx context.Context, app *Server) error {
+	addr := os.Getenv("ADMIN_LISTEN")
+	if addr == "" {
+		return nil
+	}
+	secret, err := os.ReadFile(os.Getenv("ADMIN_PASSWORD_FILE"))
+	password := strings.TrimSpace(string(secret))
+	if err != nil || len(password) < 20 {
+		return errors.New("ADMIN_LISTEN needs ADMIN_PASSWORD_FILE, holding at least 20 characters")
+	}
+	l, err := net.Listen("tcp", addr)
+	if err != nil {
+		return errors.New("cannot listen on ADMIN_LISTEN")
+	}
+	srv := &http.Server{
+		Handler: app.AdminHandler(password), ReadTimeout: 30 * time.Second, WriteTimeout: 2 * time.Minute,
+		ErrorLog: slog.NewLogLogger(slog.DiscardHandler, slog.LevelError),
+	}
+	go func() {
+		<-ctx.Done()
+		_ = srv.Close()
+	}()
+	go func() {
+		if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("admin page stopped")
+		}
+	}()
 	return nil
 }
 

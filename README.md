@@ -7,6 +7,7 @@ Share a file through a link. It is encrypted in the browser before upload and de
 - Optional password, stretched with Argon2id and never sent to the server
 - Files up to 1 GiB, no account, no cookies, no analytics, no request logs
 - Interrupted downloads can continue without using another download
+- Abuse reports, and a private admin page to act on them
 - One Go program and PostgreSQL
 
 **Status:** early. It has not had an independent security audit. Read the [threat model](docs/THREAT-MODEL.md) before relying on it, and the [protocol](docs/PROTOCOL.md) for how it works.
@@ -44,10 +45,20 @@ Report security problems as described in [SECURITY.md](SECURITY.md).
 | `UPLOAD_BYTES_PER_HOUR` | 5 GiB | Per address |
 | `REQUESTS_PER_HOUR` | 10000 | Per address |
 | `WRONG_TOKENS_PER_HOUR` | 60 | Per address. Slows password guessing |
-| `UPLOADS_ENABLED` | `true` | `false` stops new uploads |
+| `REPORTS_PER_HOUR` | 10 | Abuse reports per address |
+| `UPLOADS_ENABLED` | `true` | `false` stops new uploads, whatever the admin page says |
+| `ADMIN_LISTEN` | off | Address for the admin page, such as `127.0.0.1:8099` |
+| `ADMIN_PASSWORD_FILE` | none | File holding the admin password, at least 20 characters. Required with `ADMIN_LISTEN` |
 | `BEHIND_PROXY` | `false` | `true` trusts `X-Forwarded-For`. Only use it behind a proxy that replaces that header |
 | `LISTEN` | `:8080` | Listening address |
 
 HTTPS is required everywhere except localhost, because browsers only allow encryption on secure pages.
 
-To delete a reported file: `up revoke ID`.
+## Admin page
+It shows abuse reports, storage use and cleanup health. It can delete files and pause new uploads. It cannot open files.
+
+Keep it off the internet: listen on a loopback address and connect through SSH with `ssh -L 8099:127.0.0.1:8099 you@server`, then open `http://localhost:8099`. The username can be anything. It refuses any address other than localhost.
+
+In Docker, set `ADMIN_LISTEN=:8099` and publish the port as `127.0.0.1:8099:8099`. Without the `127.0.0.1`, Docker opens it to the internet.
+
+You can also delete a file from the command line with `up revoke ID`.

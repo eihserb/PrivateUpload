@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrivateUpload admin</title>
+<link rel="stylesheet" href="/qwa.css">
+<link rel="stylesheet" href="/up.css">
+</head>
+<body>
+<header class="site-header"><div class="wrap"><a class="path" href="/">qwa.lol<span>/up/admin</span></a></div></header>
+<main class="wrap">
+<h1>Admin</h1>
+{{with .Note}}<p role="status"><strong>{{.}}</strong></p>{{end}}
+<div class="box">
+<dl>
+<dt>Uploads</dt><dd>{{if .Switch}}Stopped by the server setting UPLOADS_ENABLED{{else if .Paused}}Paused{{else}}Open{{end}}</dd>
+<dt>Files available</dt><dd>{{.Stats.Ready}}</dd>
+<dt>Uploading now</dt><dd>{{.Stats.Uploading}}</dd>
+<dt>Waiting for deletion</dt><dd>{{.Stats.Deleting}}</dd>
+<dt>Storage reserved</dt><dd>{{size .Stats.Reserved}} of {{size .MaxTotal}}</dd>
+<dt>Last cleanup</dt><dd>{{when .Cleaned}}{{if .CleanupLate}}. <strong>Late: check the server log.</strong>{{end}}</dd>
+</dl>
+<form method="post" action="/pause"><input type="hidden" name="paused" value="{{not .Paused}}">
+<button>{{if .Paused}}Reopen uploads{{else}}Pause new uploads{{end}}</button></form>
+</div>
+
+<h2 id="reports">Reports ({{.Stats.Reports}})</h2>
+{{if .Reports}}
+<p class="muted">You can't view reported files, because only people with the full link can decrypt them. Reports are removed after 30 days.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-labelledby="reports">
+<table>
+<thead><tr><th scope="col">Report</th><th scope="col">File</th><th scope="col">Action</th></tr></thead>
+<tbody>
+{{range .Reports}}<tr>
+<td><strong>{{.ReasonText}}</strong><br>{{when .CreatedAt}}{{with .Details}}<br><span class="details">{{.}}</span>{{end}}</td>
+<td><code>{{.UploadID}}</code><br>{{if .Size}}{{size .Size}}, downloads left: {{.DownloadsLeft}}, expires {{when .ExpiresAt}}{{else}}Already gone{{end}}</td>
+<td>{{if .Size}}<form method="post" action="/delete"><input type="hidden" name="id" value="{{.UploadID}}"><button class="primary" aria-label="Delete file {{.UploadID}}">Delete file</button></form>{{end}}
+<form method="post" action="/dismiss"><input type="hidden" name="report" value="{{.ID}}"><button aria-label="Dismiss report about {{.UploadID}}">Dismiss</button></form></td>
+</tr>{{end}}
+</tbody>
+</table>
+</div>
+{{else}}<p>No reports.</p>{{end}}
+
+<h2>Delete a file</h2>
+<form class="box" method="post" action="/delete">
+<div class="field"><label for="id">Link or file ID</label><input id="id" name="id" required autocomplete="off" spellcheck="false"></div>
+<button>Delete file</button>
+</form>
+</main>
+</body>
+</html>
