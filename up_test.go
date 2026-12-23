@@ -1,0 +1,368 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Needs a disposable PostgreSQL database in TEST_DATABASE_URL. All tables in it are dropped.
+type app struct {
+	*testing.T
+	store *Store
+	srv   *Server
+	http  *httptest.Server
+	logs  *bytes.Buffer
+}
+
+func setup(t *testing.T) *app {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Fatal("TEST_DATABASE_URL is not set")
+	}
+	db, err := pgxpool.New(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(t.Context(), `DROP TABLE IF EXISTS sessions, uploads, schema_migrations`); err != nil {
+		t.Fatal(err)
+	}
+	a := &app{T: t, logs: &bytes.Buffer{}, store: &Store{db: db, dir: t.TempDir(), maxTotal: 100 << 20}}
+	slog.SetDefault(slog.New(slog.NewTextHandler(a.logs, nil)))
+	for range 2 { // the second run must be a no-op
+		if err := a.store.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.srv = &Server{store: a.store, cfg: Config{MaxUpload: 1 << 30, MaxDownloads: 1000, UploadsEnabled: true,
+		CreatesPerHour: 1000, BytesPerHour: 1 << 40, ReadsPerHour: 100000}}
+	a.http = httptest.NewServer(a.srv.Handler())
+	t.Cleanup(func() { a.http.Close(); db.Close() })
+	return a
+}
+
+func (a *app) call(method, path, token string, body []byte) (int, []byte) {
+	req, err := http.NewRequest(method, a.http.URL+"/api/v1"+path, bytes.NewReader(body))
+	if err != nil {
+		a.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		a.Fatal(err)
+	}
+	defer res.Body.Close()
+	out, _ := io.ReadAll(res.Body)
+	return res.StatusCode, out
+}
+
+func (a *app) want(code int, method, path, token string, body []byte) []byte {
+	a.Helper()
+	got, out := a.call(method, path, token, body)
+	if got != code {
+		a.Fatalf("%s %s: got %d %s, want %d", method, path, got, out, code)
+	}
+	return out
+}
+
+func field(b []byte, name string) string {
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	s, _ := m[name].(string)
+	return s
+}
+
+type file struct{ id, upload, access, del string }
+
+func body(f file, size int64, downloads, ttl int) []byte {
+	enc := base64.RawURLEncoding.EncodeToString
+	b, _ := json.Marshal(map[string]any{"size": size, "meta": make([]byte, metaSize),
+		"access_hash": enc(hashToken(f.access)), "delete_hash": enc(hashToken(f.del)), "max_downloads": downloads, "ttl_seconds": ttl})
+	return b
+}
+
+func (a *app) create(size int64, downloads int) file {
+	a.Helper()
+	f := file{access: randomToken(32), del: randomToken(32)}
+	out := a.want(201, "POST", "/uploads", "", body(f, size, downloads, 604800))
+	f.id, f.upload = field(out, "id"), field(out, "upload_token")
+	return f
+}
+
+func (a *app) ready(downloads int) file {
+	a.Helper()
+	f := a.create(5, downloads)
+	a.want(204, "PUT", "/uploads/"+f.id+"/chunks/0", f.upload, make([]byte, 5+chunkOverhead))
+	a.want(200, "POST", "/uploads/"+f.id+"/complete", f.upload, nil)
+	return f
+}
+
+func (a *app) erased(f file) {
+	a.Helper()
+	if _, err := os.Stat(filepath.Join(a.store.dir, f.id)); !os.IsNotExist(err) {
+		a.Fatalf("contents still on disk: %v", err)
+	}
+	var n int
+	if err := a.store.db.QueryRow(a.Context(), `SELECT (SELECT count(*) FROM uploads WHERE id=$1) + (SELECT count(*) FROM sessions WHERE upload_id=$1)`, f.id).Scan(&n); err != nil || n != 0 {
+		a.Fatalf("rows left: %d %v", n, err)
+	}
+}
+
+func (a *app) exec(sql string, args ...any) {
+	a.Helper()
+	if _, err := a.store.db.Exec(a.Context(), sql, args...); err != nil {
+		a.Fatal(err)
+	}
+}
+
+func (a *app) cleanup() {
+	a.Helper()
+	if _, err := a.store.Cleanup(a.Context()); err != nil {
+		a.Fatal(err)
+	}
+}
+
+func TestTwoChunksThenBurn(t *testing.T) {
+	a := setup(t)
+	f := a.create(chunkSize+3, 1)
+	first, last := bytes.Repeat([]byte{7}, chunkSize+chunkOverhead), bytes.Repeat([]byte{9}, 3+chunkOverhead)
+	up := "/uploads/" + f.id
+	a.want(204, "PUT", up+"/chunks/1", f.upload, last)
+	a.want(409, "POST", up+"/complete", f.upload, nil)
+	a.want(404, "GET", "/files/"+f.id, f.access, nil)
+	a.want(204, "PUT", up+"/chunks/0", f.upload, first)
+	a.want(204, "PUT", up+"/chunks/0", f.upload, first) // retry is harmless
+	a.want(200, "POST", up+"/complete", f.upload, nil)
+	a.want(404, "PUT", up+"/chunks/0", f.upload, first) // sealed once complete
+
+	for range 3 { // looking does not use a download
+		a.want(200, "GET", "/files/"+f.id, f.access, nil)
+	}
+	s := field(a.want(201, "POST", "/files/"+f.id+"/downloads", f.access, nil), "session")
+	a.want(404, "POST", "/files/"+f.id+"/downloads", f.access, nil)
+	a.cleanup() // must not interrupt an open session
+	for range 2 {
+		if got := a.want(200, "GET", "/files/"+f.id+"/chunks/0", s, nil); !bytes.Equal(got, first) {
+			t.Fatal("chunk 0 differs")
+		}
+	}
+	if got := a.want(200, "GET", "/files/"+f.id+"/chunks/1", s, nil); !bytes.Equal(got, last) {
+		t.Fatal("chunk 1 differs")
+	}
+	a.want(404, "GET", "/files/"+f.id+"/chunks/2", s, nil)
+	a.want(204, "POST", "/files/"+f.id+"/finish", s, nil)
+	a.want(404, "GET", "/files/"+f.id+"/chunks/0", s, nil)
+	a.erased(f)
+}
+
+func TestOnlyOneOfManyDownloadsWins(t *testing.T) {
+	a := setup(t)
+	f := a.ready(1)
+	var wg sync.WaitGroup
+	codes := make([]int, 40)
+	for i := range codes {
+		wg.Go(func() { codes[i], _ = a.call("POST", "/files/"+f.id+"/downloads", f.access, nil) })
+	}
+	wg.Wait()
+	won := 0
+	for _, c := range codes {
+		if c == 201 {
+			won++
+		} else if c != 404 {
+			t.Errorf("unexpected status %d", c)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d downloads started, want 1", won)
+	}
+}
+
+func TestSeveralDownloads(t *testing.T) {
+	a := setup(t)
+	f := a.ready(2)
+	start := func() string {
+		return field(a.want(201, "POST", "/files/"+f.id+"/downloads", f.access, nil), "session")
+	}
+	one, two := start(), start()
+	a.want(204, "POST", "/files/"+f.id+"/finish", one, nil)
+	a.want(200, "GET", "/files/"+f.id+"/chunks/0", two, nil) // the other reader is unaffected
+	a.want(204, "POST", "/files/"+f.id+"/finish", two, nil)
+	a.erased(f)
+}
+
+func TestTokensAreRequiredAndSeparate(t *testing.T) {
+	a := setup(t)
+	f, other := a.ready(1), a.ready(1)
+	for _, tok := range []string{"", f.del, f.upload, other.access, randomToken(32)} {
+		a.want(404, "GET", "/files/"+f.id, tok, nil)
+		a.want(404, "POST", "/files/"+f.id+"/downloads", tok, nil)
+		a.want(404, "GET", "/files/"+f.id+"/chunks/0", tok, nil)
+	}
+	otherSession := field(a.want(201, "POST", "/files/"+other.id+"/downloads", other.access, nil), "session")
+	a.want(404, "GET", "/files/"+f.id+"/chunks/0", otherSession, nil)
+	for _, tok := range []string{"", f.access, other.del} {
+		a.want(404, "DELETE", "/files/"+f.id, tok, nil)
+	}
+	a.want(204, "DELETE", "/files/"+f.id, f.del, nil)
+	a.erased(f)
+}
+
+func TestExpiry(t *testing.T) {
+	a := setup(t)
+	idle, open, stale := a.ready(5), a.ready(5), a.create(5, 1)
+	s := field(a.want(201, "POST", "/files/"+open.id+"/downloads", open.access, nil), "session")
+	a.exec(`UPDATE uploads SET expires_at = now() - interval '1 second'`)
+	a.want(404, "GET", "/files/"+idle.id, idle.access, nil) // refused before cleanup runs
+	a.want(404, "POST", "/files/"+open.id+"/downloads", open.access, nil)
+	a.want(404, "PUT", "/uploads/"+stale.id+"/chunks/0", stale.upload, make([]byte, 5+chunkOverhead))
+	a.cleanup()
+	a.erased(idle)
+	a.erased(stale)
+	a.want(200, "GET", "/files/"+open.id+"/chunks/0", s, nil)
+	a.exec(`UPDATE sessions SET expires_at = now()`)
+	a.exec(`UPDATE uploads SET sessions_until = now()`)
+	a.want(404, "GET", "/files/"+open.id+"/chunks/0", s, nil)
+	a.cleanup()
+	a.cleanup()
+	a.erased(open)
+}
+
+func TestLifetimeIsCappedAtSevenDays(t *testing.T) {
+	a := setup(t)
+	a.ready(1)
+	var ok bool
+	if err := a.store.db.QueryRow(t.Context(), `SELECT expires_at <= now() + interval '7 days' FROM uploads`).Scan(&ok); err != nil || !ok {
+		t.Fatal("lifetime too long", err)
+	}
+}
+
+func TestInterruptedPurgeResumes(t *testing.T) {
+	a := setup(t)
+	f := a.ready(1)
+	a.exec(`UPDATE uploads SET state = 'deleting'`) // as if the process stopped before removing contents
+	a.want(404, "GET", "/files/"+f.id, f.access, nil)
+	a.cleanup()
+	a.erased(f)
+}
+
+func TestContentsWithoutARowAreRemoved(t *testing.T) {
+	a := setup(t)
+	lost, kept, uploading := a.ready(1), a.ready(1), a.create(5, 1)
+	unrelated := filepath.Join(a.store.dir, "lost+found")
+	if err := os.Mkdir(unrelated, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a.exec(`DELETE FROM uploads WHERE id = $1`, lost.id)
+	a.cleanup()
+	a.erased(lost)
+	a.want(200, "GET", "/files/"+kept.id, kept.access, nil)
+	a.want(204, "PUT", "/uploads/"+uploading.id+"/chunks/0", uploading.upload, make([]byte, 5+chunkOverhead))
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Error("removed a folder that is not an upload")
+	}
+}
+
+func TestRevoke(t *testing.T) {
+	a := setup(t)
+	f := a.ready(1)
+	if err := a.store.Revoke(t.Context(), f.id); err != nil {
+		t.Fatal(err)
+	}
+	a.erased(f)
+	for _, id := range []string{f.id, "../..", ""} {
+		if a.store.Revoke(context.Background(), id) == nil {
+			t.Errorf("revoke %q should fail", id)
+		}
+	}
+}
+
+func TestBadInput(t *testing.T) {
+	a := setup(t)
+	f := file{access: randomToken(32), del: randomToken(32)}
+	for name, b := range map[string][]byte{
+		"negative size": body(f, -1, 1, 3600), "no downloads": body(f, 1, 0, 3600), "many downloads": body(f, 1, 1001, 3600),
+		"short life": body(f, 1, 1, 59), "long life": body(f, 1, 1, 604801), "not json": []byte("{"),
+		"extra field": []byte(`{"filename":"x"}`), "huge": bytes.Repeat([]byte("a"), 20<<10),
+	} {
+		if code, _ := a.call("POST", "/uploads", "", b); code != 400 {
+			t.Errorf("%s: got %d", name, code)
+		}
+	}
+	a.want(413, "POST", "/uploads", "", body(f, 1<<30+1, 1, 3600))
+	u := a.create(5, 1)
+	for _, n := range []int{0, 5 + chunkOverhead - 1, 5 + chunkOverhead + 1} {
+		a.want(400, "PUT", "/uploads/"+u.id+"/chunks/0", u.upload, make([]byte, n))
+	}
+	for _, n := range []string{"-1", "1", "x"} {
+		a.want(400, "PUT", "/uploads/"+u.id+"/chunks/"+n, u.upload, make([]byte, 5+chunkOverhead))
+	}
+	a.want(404, "GET", "/files/..%2f..%2fetc", f.access, nil)
+}
+
+func TestLimits(t *testing.T) {
+	a := setup(t)
+	f := file{access: randomToken(32), del: randomToken(32)}
+	a.create(60<<20, 1) // reserved before a byte arrives
+	a.want(507, "POST", "/uploads", "", body(f, 60<<20, 1, 3600))
+	a.srv.cfg.UploadsEnabled = false
+	a.want(503, "POST", "/uploads", "", body(f, 1, 1, 3600))
+	a.srv.cfg.UploadsEnabled, a.srv.cfg.CreatesPerHour = true, 1
+	a.want(429, "POST", "/uploads", "", body(f, 1, 1, 3600))
+}
+
+func TestClientAddress(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "[2001:db8:1:2:3::4]:99"
+	r.Header.Set("X-Forwarded-For", "6.6.6.6, 203.0.113.9")
+	if got := (&Server{}).client(r); got != "2001:db8:1:2::/64" {
+		t.Errorf("direct: %s", got)
+	}
+	if got := (&Server{cfg: Config{BehindProxy: true}}).client(r); got != "203.0.113.9" {
+		t.Errorf("proxied: %s", got)
+	}
+}
+
+func TestPagesAndQuietLogs(t *testing.T) {
+	a := setup(t)
+	f := a.ready(1)
+	for path, code := range map[string]int{"/": 200, "/" + f.id: 200, "/d/" + f.id: 200, "/healthz": 204,
+		"/assets/upload.js": 200, "/assets/qwa.css": 200, "/favicon.ico": 404, "/download.html": 404} {
+		res, err := http.Get(a.http.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != code {
+			t.Errorf("%s: got %d, want %d", path, res.StatusCode, code)
+		}
+		if !strings.Contains(res.Header.Get("Content-Security-Policy"), "default-src 'none'") {
+			t.Errorf("%s: no content security policy", path)
+		}
+	}
+	a.want(200, "GET", "/files/"+f.id, f.access, nil)
+	a.store.db.Close() // force a server error
+	a.want(500, "GET", "/files/"+f.id, f.access, nil)
+	logs := a.logs.String()
+	if !strings.Contains(logs, "request failed") {
+		t.Error("failure was not logged")
+	}
+	for _, secret := range []string{f.id, f.access, "127.0.0.1"} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("log contains %q", secret)
+		}
+	}
+}

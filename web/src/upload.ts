@@ -1,0 +1,111 @@
+import { call, explain, retrying } from "./api.ts";
+import { CHUNK_SIZE, chunkCount, deriveKeys, encryptChunk, encryptMeta, hashToken, randomBytes, safeName, toBase64url } from "./crypto.ts";
+import { el, formatDate, formatSize, progress, show, warnBeforeLeaving } from "./ui.ts";
+
+const MAX_BYTES = 1024 ** 3;
+const input = el<HTMLInputElement>("file");
+const drop = el("drop");
+const start = el<HTMLButtonElement>("start");
+const message = el("message");
+let file: File | null = null;
+let running: AbortController | null = null;
+
+function choose(files: FileList | null | undefined): void {
+  if (!files?.length || running) return;
+  message.textContent = "";
+  file = null;
+  if (files.length > 1) message.textContent = "Choose one file at a time. To send several, zip them first.";
+  else if (files[0]!.size > MAX_BYTES) message.textContent = `That file is ${formatSize(files[0]!.size)}. The limit is 1 GiB.`;
+  else file = files[0]!;
+  el("chosen").textContent = file ? `${safeName(file.name)} (${formatSize(file.size)})` : "No file chosen";
+  start.disabled = !file;
+}
+
+async function upload(f: File, signal: AbortSignal) {
+  const secret = randomBytes(32);
+  const deleteToken = toBase64url(randomBytes(32));
+  const keys = await deriveKeys(secret);
+  const meta = await encryptMeta(keys, { name: f.name, size: f.size });
+  const created = await (await call("POST", "/uploads", {
+    signal,
+    json: {
+      size: f.size,
+      meta: meta.toBase64(),
+      access_hash: await hashToken(keys.access),
+      delete_hash: await hashToken(deleteToken),
+      max_downloads: Number(el<HTMLSelectElement>("downloads").value),
+      ttl_seconds: Number(el<HTMLSelectElement>("lifetime").value),
+    },
+  })).json() as { id: string; upload_token: string };
+  const { id, upload_token: token } = created;
+
+  try {
+    for (let n = 0; n < chunkCount(f.size); n++) {
+      const from = n * CHUNK_SIZE;
+      const plain = new Uint8Array(await f.slice(from, from + CHUNK_SIZE).arrayBuffer());
+      const sealed = await encryptChunk(keys, n, f.size, plain);
+      await retrying(() => call("PUT", `/uploads/${id}/chunks/${n}`, { token, body: sealed, signal }), signal);
+      progress(from + plain.length, f.size, "Encrypted and sent");
+    }
+    const done = await (await call("POST", `/uploads/${id}/complete`, { token, signal })).json() as { expires_at: string };
+    return {
+      share: `${location.origin}/${id}#${toBase64url(secret)}`,
+      remove: `${location.origin}/d/${id}#${deleteToken}`,
+      expires: done.expires_at,
+    };
+  } catch (e) {
+    // Free the space now rather than waiting for cleanup.
+    void call("DELETE", `/files/${id}`, { token: deleteToken }).catch(() => {});
+    throw e;
+  }
+}
+
+input.addEventListener("change", () => choose(input.files));
+for (const type of ["dragover", "drop"]) addEventListener(type, (e) => e.preventDefault());
+drop.addEventListener("dragover", () => drop.classList.add("over"));
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", (e) => {
+  drop.classList.remove("over");
+  choose(e.dataTransfer?.files);
+});
+
+start.addEventListener("click", async () => {
+  if (!file || running) return;
+  running = new AbortController();
+  message.textContent = "";
+  progress(0, file.size, "Encrypted and sent");
+  show("working");
+  warnBeforeLeaving(true);
+  try {
+    const links = await upload(file, running.signal);
+    el<HTMLInputElement>("share").value = links.share;
+    el<HTMLInputElement>("remove").value = links.remove;
+    const downloads = Number(el<HTMLSelectElement>("downloads").value);
+    el("rules").textContent =
+      `Deleted after ${downloads === 1 ? "one download" : `${downloads} downloads`} or on ${formatDate(links.expires)}, whichever comes first.`;
+    show("done");
+  } catch (e) {
+    message.textContent = running.signal.aborted ? "Upload cancelled." : e instanceof DOMException && e.name === "NotReadableError"
+      ? "Your browser couldn't read that file. It may have moved or changed. Choose it again." : explain(e);
+    show("choose", false);
+    start.focus();
+  } finally {
+    running = null;
+    warnBeforeLeaving(false);
+  }
+});
+
+el("cancel").addEventListener("click", () => running?.abort());
+el("again").addEventListener("click", () => location.reload());
+
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-copy]"))
+  b.addEventListener("click", async () => {
+    const field = el<HTMLInputElement>(b.dataset["copy"]!);
+    try {
+      await navigator.clipboard.writeText(field.value);
+      el("copied").textContent = "Copied.";
+    } catch {
+      field.select();
+      el("copied").textContent = "Your browser blocked copying. The link is selected, so copy it by hand.";
+    }
+  });

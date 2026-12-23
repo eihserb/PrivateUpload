@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Download: qwa.lol</title>
+<link rel="stylesheet" href="/assets/qwa.css">
+<link rel="stylesheet" href="/assets/up.css">
+<script type="module" src="/assets/download.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+<a class="path" href="/">qwa.lol<span>/up</span></a>
+<nav aria-label="Main"><a href="https://qwa.lol/">All services</a></nav>
+</div></header>
+<main id="main" class="wrap">
+<noscript><p>Turn on JavaScript to use this page. Files are encrypted and decrypted in your browser.</p></noscript>
+<section id="loading" data-view><h1 tabindex="-1">Loading</h1></section>
+<section id="ready" data-view hidden>
+<h1 tabindex="-1">A file for you</h1>
+<div class="box">
+<dl><dt>Name</dt><dd id="name"></dd><dt>Size</dt><dd id="size"></dd><dt>Downloads left</dt><dd id="left"></dd><dt>Expires</dt><dd id="expires"></dd></dl>
+<button id="download" class="primary">Download</button>
+<p id="message" class="message" role="alert"></p>
+</div>
+<p class="note muted">We can't read or scan this file. Only open it if you trust the person who sent it.</p>
+</section>
+<section id="working" data-view hidden>
+<h1 tabindex="-1">Downloading</h1>
+<div class="box"><progress id="bar" max="1" value="0" aria-label="Download progress"></progress><p id="progress-text"></p></div>
+</section>
+<section id="done" data-view hidden>
+<h1 tabindex="-1">Decrypted and checked</h1>
+<p>Your browser is saving the file. Keep this page open until you've checked it arrived.</p>
+<button id="save-again">Save again</button>
+</section>
+<section id="stopped" data-view hidden><h1 id="stopped-title" tabindex="-1"></h1><p id="stopped-text"></p></section>
+</main>
+<footer class="site-footer"><div class="wrap"><p>PrivateUpload, named in tribute to <a href="https://privatebin.info/">PrivateBin</a>. <a href="https://github.com/eihserb/PrivateUpload">Source code</a></p></div></footer>
+</body>
+</html>

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Upload: qwa.lol</title>
+<link rel="stylesheet" href="/assets/qwa.css">
+<link rel="stylesheet" href="/assets/up.css">
+<script type="module" src="/assets/upload.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header"><div class="wrap">
+<a class="path" href="/">qwa.lol<span>/up</span></a>
+<nav aria-label="Main"><a href="https://qwa.lol/">All services</a></nav>
+</div></header>
+<main id="main" class="wrap">
+<noscript><p>Turn on JavaScript to use this page. Files are encrypted and decrypted in your browser.</p></noscript>
+<section id="choose" data-view>
+<h1 tabindex="-1">Your files. Your keys. Your rules.</h1>
+<p class="lead">Files are encrypted in your browser before they are sent. We host them. We can't read them.</p>
+<div class="box">
+<div id="drop" class="drop">
+<input type="file" id="file" aria-describedby="chosen">
+<label for="file" class="button">Choose a file</label>
+<p>or drop one here, up to 1 GiB</p>
+<p id="chosen" class="muted" role="status">No file chosen</p>
+</div>
+<div class="options">
+<div><label for="downloads">Delete after</label>
+<select id="downloads" autocomplete="off"><option value="1" selected>1 download</option><option value="2">2 downloads</option><option value="5">5 downloads</option><option value="10">10 downloads</option><option value="50">50 downloads</option></select></div>
+<div><label for="lifetime">Or after</label>
+<select id="lifetime" autocomplete="off"><option value="300">5 minutes</option><option value="3600">1 hour</option><option value="43200">12 hours</option><option value="86400">1 day</option><option value="259200">3 days</option><option value="604800" selected>7 days</option></select></div>
+</div>
+<button id="start" class="primary" disabled>Encrypt &amp; Upload</button>
+<p id="message" class="message" role="alert"></p>
+</div>
+</section>
+<section id="working" data-view hidden>
+<h1 tabindex="-1">Uploading</h1>
+<div class="box"><progress id="bar" max="1" value="0" aria-label="Upload progress"></progress>
+<p id="progress-text"></p>
+<button id="cancel">Cancel upload</button></div>
+</section>
+<section id="done" data-view hidden>
+<h1 tabindex="-1">Encrypted. Uploaded. Ready to disappear.</h1>
+<p id="rules"></p>
+<div class="box">
+<div class="field"><label for="share">Share link</label>
+<div class="row"><input id="share" readonly><button class="primary" data-copy="share" aria-label="Copy share link">Copy</button></div></div>
+<div class="field"><label for="remove">Delete link, for you only</label>
+<div class="row"><input id="remove" readonly><button data-copy="remove" aria-label="Copy delete link">Copy</button></div></div>
+<p id="copied" role="status"></p>
+<p>Save these links now. The share link contains the key, so we can't recover it if it's lost.</p>
+<button id="again">Upload another file</button>
+</div>
+</section>
+</main>
+<footer class="site-footer"><div class="wrap"><p>PrivateUpload, named in tribute to <a href="https://privatebin.info/">PrivateBin</a>. <a href="https://github.com/eihserb/PrivateUpload">Source code</a></p></div></footer>
+</body>
+</html>
