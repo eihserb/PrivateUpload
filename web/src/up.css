@@ -31,7 +31,7 @@ fieldset { border: 0; padding: 0; margin: 0 0 24px; }
 legend { padding: 0; margin-bottom: 8px; }
 fieldset label { display: flex; padding: 8px 0; }
 fieldset input { accent-color: var(--accent); width: 18px; height: 18px; flex: none; margin: 4px 10px 0 0; }
-td form { margin-bottom: 8px; }
+td form, dl + form:not(:last-child) { margin-bottom: 8px; }
 td button { white-space: nowrap; }
 .details { overflow-wrap: anywhere; white-space: pre-wrap; }
 dl > div { display: contents; }

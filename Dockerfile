@@ -15,6 +15,7 @@ COPY --from=web /src/dist ./web/dist
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /up .
 
 FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /up /up
 USER 10002:10002
 EXPOSE 8080

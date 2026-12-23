@@ -11,9 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -527,5 +529,139 @@ func TestAdmin(t *testing.T) {
 	}
 	if strings.Contains(a.logs.String(), f.id) || strings.Contains(a.logs.String(), password) {
 		t.Error("log contains a file ID or the password")
+	}
+}
+
+type inbox struct {
+	mu   sync.Mutex
+	got  []string // "title|body|priority"
+	code int
+}
+
+func (b *inbox) take() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	got := b.got
+	b.got = nil
+	return got
+}
+
+func TestAlerts(t *testing.T) {
+	a := setup(t)
+	box := &inbox{code: 200}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		box.mu.Lock()
+		defer box.mu.Unlock()
+		if box.code == 200 {
+			box.got = append(box.got, r.Header.Get("Title")+"|"+string(b)+"|"+r.Header.Get("Priority"))
+		}
+		w.WriteHeader(box.code)
+	}))
+	defer srv.Close()
+	for _, bad := range []string{"", "ntfy", "http://example.com/x", "ftp://example.com"} {
+		if _, err := newAlerter(a.store, bad); err == nil {
+			t.Errorf("accepted address %q", bad)
+		}
+	}
+	al, err := newAlerter(a.store, srv.URL+"/secret-topic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	expect := func(step string, want ...string) {
+		t.Helper()
+		a.store.cleanedAt.Store(now.Unix())
+		al.check(t.Context(), now)
+		if got := box.take(); !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, want %q", step, got, want)
+		}
+	}
+	expect("nothing to say")
+
+	f := a.ready(1)
+	a.report(202, f.id, "malware", "private words")
+	a.report(202, f.id, "other", "")
+	box.code = 500
+	expect("receiver down")
+	if !al.failing.Load() {
+		t.Error("failure not noticed")
+	}
+	box.code = 200
+	al2, _ := newAlerter(a.store, srv.URL) // a restart must not lose or repeat them
+	al = al2
+	expect("retry after restart", "PrivateUpload: 2 new reports|Open the admin page to review.|")
+	expect("no repeat")
+	a.report(202, f.id, "other", "")
+	now = now.Add(6 * time.Minute)
+	expect("ordinary reports wait")
+	a.report(202, f.id, "child_abuse", "")
+	expect("urgent ones do not", "PrivateUpload: 2 new reports|1 urgent. Open the admin page to review now.|urgent")
+	a.report(202, f.id, "child_abuse", "")
+	expect("but cannot flood")
+
+	now = now.Add(time.Hour)
+	a.exec(`UPDATE reports SET alerted = true`)
+	a.store.maxTotal = 1000
+	a.exec(`UPDATE uploads SET size = 772, chunks = 1`)
+	full := "PrivateUpload: problem with storage|Upload storage is 80% full. At 100%, new uploads are refused.|urgent"
+	expect("storage", full)
+	a.exec(`UPDATE uploads SET size = 722`)
+	expect("no flapping")
+	now = now.Add(25 * time.Hour)
+	expect("daily reminder", strings.Replace(full, "80%", "75%", 1))
+	a.exec(`UPDATE uploads SET size = 100`)
+	expect("storage cleared", "PrivateUpload: storage is fine again|The earlier problem has cleared.|")
+
+	a.store.cleanedAt.Store(now.Add(-6 * time.Minute).Unix())
+	al.started = now.Add(-time.Hour)
+	al.check(t.Context(), now)
+	if got := box.take(); len(got) != 1 || !strings.Contains(got[0], "problem with cleanup") {
+		t.Errorf("cleanup: %q", got)
+	}
+	expect("cleanup cleared", "PrivateUpload: cleanup is fine again|The earlier problem has cleared.|")
+
+	broken, err := pgxpool.New(t.Context(), "postgres://x:x@127.0.0.1:1/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer broken.Close()
+	working := a.store.db
+	a.store.db = broken
+	expect("one database failure")
+	expect("two", "PrivateUpload: problem with database|The database can't be reached, so uploads and downloads are failing.|urgent")
+	a.store.db = working
+	expect("database back", "PrivateUpload: database is fine again|The earlier problem has cleared.|")
+
+	for _, secret := range []string{f.id, "private words", "secret-topic"} {
+		if strings.Contains(a.logs.String(), secret) {
+			t.Errorf("log contains %q", secret)
+		}
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	a := setup(t)
+	f := a.ready(1)
+	a.report(202, f.id, "other", "")
+	h := a.srv.AdminHandler("correct-horse-battery-staple")
+	get := func(password string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "http://localhost/metrics", nil)
+		r.SetBasicAuth("x", password)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := get("nope"); w.Code != 401 {
+		t.Errorf("wrong password: got %d", w.Code)
+	}
+	body := get("correct-horse-battery-staple").Body.String()
+	for _, want := range []string{"privateupload_database_up 1\n", "privateupload_files 1\n", "privateupload_reports 1\n"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+	if strings.Contains(body, f.id) || strings.Contains(body, "{") {
+		t.Error("metrics should hold totals only")
 	}
 }

@@ -20,7 +20,9 @@
 <dt>Waiting for deletion</dt><dd>{{.Stats.Deleting}}</dd>
 <dt>Storage reserved</dt><dd>{{size .Stats.Reserved}} of {{size .MaxTotal}}</dd>
 <dt>Last cleanup</dt><dd>{{when .Cleaned}}{{if .CleanupLate}}. <strong>Late: check the server log.</strong>{{end}}</dd>
+<dt>Alerts</dt><dd>{{if .AlertsFailing}}<strong>The last alert couldn't be sent</strong>{{else if .Alerts}}On{{else}}Off. Check this page yourself for new reports.{{end}}</dd>
 </dl>
+{{if .Alerts}}<form method="post" action="/test-alert"><button>Send a test alert</button></form>{{end}}
 <form method="post" action="/pause"><input type="hidden" name="paused" value="{{not .Paused}}">
 <button>{{if .Paused}}Reopen uploads{{else}}Pause new uploads{{end}}</button></form>
 </div>

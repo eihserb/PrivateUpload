@@ -37,6 +37,8 @@ type Server struct {
 	store *Store
 	cfg   Config
 	limit limiter
+	// nil when alerts are off.
+	alerts *Alerter
 }
 
 // limiter counts per address in memory only and forgets everything each hour.
@@ -107,6 +109,7 @@ func fail(w http.ResponseWriter, op string, err error) {
 		problem(w, http.StatusBadRequest, "bad_chunk")
 	default:
 		if !errors.Is(err, context.Canceled) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			serverErrors.Add(1)
 			slog.Error("request failed", "op", op)
 		}
 		problem(w, http.StatusInternalServerError, "server")
@@ -202,6 +205,7 @@ func (s *Server) complete(w http.ResponseWriter, r *http.Request) {
 		fail(w, "complete", err)
 		return
 	}
+	uploadsDone.Add(1)
 	reply(w, http.StatusOK, map[string]time.Time{"expires_at": expires})
 }
 
@@ -235,6 +239,7 @@ func (s *Server) startDownload(w http.ResponseWriter, r *http.Request) error {
 		fail(w, "start download", err)
 		return err
 	}
+	downloadsDone.Add(1)
 	reply(w, http.StatusCreated, map[string]string{"session": token})
 	return nil
 }

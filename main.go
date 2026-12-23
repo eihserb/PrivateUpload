@@ -109,7 +109,14 @@ func serve(ctx context.Context, store *Store) error {
 		}
 	}()
 
-	app := &Server{store: store, cfg: cfg}
+	alerts, err := alerterFromEnv(store)
+	if err != nil {
+		return err
+	}
+	if alerts != nil {
+		go alerts.run(ctx)
+	}
+	app := &Server{store: store, cfg: cfg, alerts: alerts}
 	if err := serveAdmin(ctx, app); err != nil {
 		return err
 	}

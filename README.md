@@ -10,6 +10,7 @@ Share a file through a link. It is encrypted in the browser before upload and de
 - Encrypted title and description, QR codes made in your browser, and SHA-256 and SHA-512 checks
 - A malware mark that makes recipients accept a warning first
 - Abuse reports, and a private admin page to act on them
+- Alerts to your phone for new reports and faults
 - One Go program and PostgreSQL
 
 **Status:** early. It has not had an independent security audit. Read the [threat model](docs/THREAT-MODEL.md) before relying on it, and the [protocol](docs/PROTOCOL.md) for how it works.
@@ -49,6 +50,7 @@ Report security problems as described in [SECURITY.md](SECURITY.md).
 | `WRONG_TOKENS_PER_HOUR` | 60 | Per address. Slows password guessing |
 | `REPORTS_PER_HOUR` | 10 | Abuse reports per address |
 | `UPLOADS_ENABLED` | `true` | `false` stops new uploads, whatever the admin page says |
+| `ALERT_URL_FILE` | off | File holding the address for alerts |
 | `ADMIN_LISTEN` | off | Address for the admin page, such as `127.0.0.1:8099` |
 | `ADMIN_PASSWORD_FILE` | none | File holding the admin password, at least 20 characters. Required with `ADMIN_LISTEN` |
 | `BEHIND_PROXY` | `false` | `true` trusts `X-Forwarded-For`. Only use it behind a proxy that replaces that header |
@@ -63,4 +65,14 @@ Keep it off the internet: listen on a loopback address and connect through SSH w
 
 In Docker, set `ADMIN_LISTEN=:8099` and publish the port as `127.0.0.1:8099:8099`. Without the `127.0.0.1`, Docker opens it to the internet.
 
+## Alerts and metrics
+Put an `https` address in a file and point `ALERT_URL_FILE` at it. An empty file means alerts are off. Messages are plain-text POSTs with the title in a `Title` header, which is the format [ntfy](https://ntfy.sh) uses. With ntfy, choose a long random topic, because anyone who knows it can read your alerts.
+
+You are told about new reports, storage at 80%, less than 10% of the disk free, stopped cleanup and an unreachable database. Reports are grouped into one alert every 15 minutes, or every 5 if any involve child abuse. Messages hold counts, never file IDs or what a report says. Reports that couldn't be sent are tried again each minute.
+
+If the whole server is down it can't alert you, so have something elsewhere watch `/healthz`, which returns 204 when the server and database are working.
+
+`/metrics` on the admin address gives totals in Prometheus format, using the admin password.
+
+## Command line
 You can also delete a file from the command line with `up revoke ID`.

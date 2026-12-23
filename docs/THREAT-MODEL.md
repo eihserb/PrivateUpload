@@ -24,6 +24,7 @@
 - **Malware cannot be scanned** because we cannot read files. We rely on reports, and cannot check whether a report is true.
 - **The malware mark is only the sender's word.** A dishonest sender simply won't set it, and a modified page or other client can skip the warning.
 - **A matching hash proves the file is the same one, not that it is safe.** We never send hashes to anyone.
+- **Alerts go to an address the operator picks.** Whoever runs it learns how many reports arrive and when, but not which files or why.
 - **False reports** can lead an operator to delete a harmless file. Reports never delete anything by themselves.
 - **Deletion is not forensic erasure.** SSDs and provider snapshots may keep old blocks.
 

@@ -62,6 +62,17 @@ func (s *Server) AdminHandler(password string) http.Handler {
 		}
 		s.adminDone(w, r, "uploads "+note, s.store.PauseUploads(r.Context(), pause), note)
 	})
+	mux.HandleFunc("GET /metrics", s.metrics)
+	mux.HandleFunc("POST /test-alert", func(w http.ResponseWriter, r *http.Request) {
+		note := "alert-off"
+		if s.alerts != nil {
+			note = "alert-sent"
+			if s.alerts.send(r.Context(), "PrivateUpload: test", "Alerts are working.", false) != nil {
+				note = "alert-failed"
+			}
+		}
+		http.Redirect(w, r, "/?note="+note, http.StatusSeeOther)
+	})
 	mux.HandleFunc("GET /qwa.css", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFileFS(w, r, webFiles, "web/dist/assets/qwa.css")
 	})
@@ -120,12 +131,15 @@ func (s *Server) adminDone(w http.ResponseWriter, r *http.Request, action string
 }
 
 var adminNotes = map[string]string{
-	"deleted":   "File deleted.",
-	"dismissed": "Report dismissed.",
-	"paused":    "New uploads are paused. Existing links still work.",
-	"resumed":   "Uploads are open again.",
-	"gone":      "No file has that ID. It may already have been deleted.",
-	"failed":    "That didn't work. Check the server log, then try again.",
+	"deleted":      "File deleted.",
+	"dismissed":    "Report dismissed.",
+	"paused":       "New uploads are paused. Existing links still work.",
+	"resumed":      "Uploads are open again.",
+	"gone":         "No file has that ID. It may already have been deleted.",
+	"alert-sent":   "Test alert sent. Check that it reached you.",
+	"alert-failed": "The test alert couldn't be sent. Check the alert address and the server log.",
+	"alert-off":    "Alerts aren't set up.",
+	"failed":       "That didn't work. Check the server log, then try again.",
 }
 
 func (s *Server) adminHome(w http.ResponseWriter, r *http.Request) {
@@ -142,6 +156,7 @@ func (s *Server) adminHome(w http.ResponseWriter, r *http.Request) {
 	_ = adminPage.Execute(w, map[string]any{
 		"Stats": stats, "Reports": reports, "Paused": paused, "Switch": !s.cfg.UploadsEnabled,
 		"MaxTotal": s.store.maxTotal, "Note": adminNotes[r.FormValue("note")],
-		"Cleaned": cleaned, "CleanupLate": time.Since(cleaned) > 5*time.Minute,
+		"Cleaned": cleaned, "CleanupLate": time.Since(cleaned) > cleanupLate,
+		"Alerts": s.alerts != nil, "AlertsFailing": s.alerts != nil && s.alerts.failing.Load(),
 	})
 }
